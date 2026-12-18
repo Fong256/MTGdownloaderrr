@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.spec.bak
+
+# Build
+build/
+dist/
+
+# Logs
+log.txt
+
+# Test outputs
+test_output/
+M3C/
+tcg-image-processor/
+
+# IDE
+.idea/
+.vscode/
+*.swp
