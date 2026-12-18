@@ -36,7 +36,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 class MTGCardProcessor:
-    def __init__(self, set_code, rarities, watermark_path, output_dir, languages=None, excel_only=False, card_number_range=None):
+    def __init__(self, set_code, rarities, watermark_path, output_dir, languages=None, excel_only=False, card_number_range=None, extra_numbers=None):
         """
         初始化处理器
         :param set_code: 系列代号
@@ -46,6 +46,8 @@ class MTGCardProcessor:
         :param languages: 要处理的语言列表
         :param excel_only: 是否仅生成Excel表格
         :param card_number_range: 卡牌编号范围元组 (min, max)，如 (30, 60)
+        :param extra_numbers: dict {系列代号: {编号, ...}}，指定某系列额外强制处理的卡牌编号（绕过罕贵度和编号范围过滤）
+                              如 {"MH2": {492, 5}, "MH3": {381, "381z"}}
         """
         self.set_code = set_code.upper()
         self.rarities = rarities
@@ -55,6 +57,7 @@ class MTGCardProcessor:
         self.languages = languages if languages else ["中文", "英文"]
         self.excel_only = excel_only
         self.card_number_range = card_number_range  # 如 (30, 60) 或 None
+        self.extra_numbers = extra_numbers if extra_numbers else {}  # {str(set_code_upper): set}
         self.excel_data = []  # 存储Excel数据
         self.session = self._create_session()
         self.watermark = self._load_watermark()
@@ -1556,6 +1559,9 @@ class MTGCardProcessor:
     def run(self):
         """
         执行完整处理流程
+        两阶段处理：
+        1. 罕贵度+编号范围过滤后的正常处理
+        2. 额外指定编号（extra_numbers）的处理（绕过过滤，去重）
         """
         start_time = datetime.now()
         logger.info(f"开始处理系列 {self.set_code}")
@@ -1566,7 +1572,7 @@ class MTGCardProcessor:
             logger.error("无卡牌数据可处理")
             return False
         
-        # 过滤卡牌
+        # --- 阶段 1：正常过滤处理 ---
         filtered_cards = self.filter_cards_by_rarity(cards)
         
         # 按卡牌编号范围过滤
@@ -1578,22 +1584,77 @@ class MTGCardProcessor:
                 if self._is_card_in_number_range(card, min_num, max_num)
             ]
             logger.info(f"卡牌编号范围过滤: {original_count} -> {len(filtered_cards)} 张 (范围: {min_num}-{max_num})")
+
+        processed_numbers = set()  # 已处理过的编号，用于 extra 阶段去重
         
-        if not filtered_cards:
-            logger.error("无符合条件的卡牌可处理")
-            return False
+        def _process_card_list(card_list, stage_label):
+            """内部函数：处理一批卡牌，返回 (成功, 失败)"""
+            nonlocal processed_numbers
+            if not card_list:
+                return 0, 0
+            success = 0
+            failure = 0
+            total = len(card_list)
+            for i, card in enumerate(card_list, 1):
+                cn = str(card.get('collector_number', ''))
+                logger.info(f"[{stage_label}] 处理第 {i}/{total} 张 (编号 {cn})...")
+                if cn:
+                    processed_numbers.add(cn)
+                if self.process_card(card):
+                    success += 1
+                else:
+                    failure += 1
+            return success, failure
+
+        total_success = 0
+        total_failure = 0
         
-        # 处理每张卡牌
-        total = len(filtered_cards)
-        success_count = 0
-        failure_count = 0
+        if filtered_cards:
+            logger.info(f"=== 阶段 1/2：罕贵度筛选，共 {len(filtered_cards)} 张 ===")
+            s, f = _process_card_list(filtered_cards, "1/2")
+            total_success += s
+            total_failure += f
+        else:
+            logger.info("阶段 1/2：无符合罕贵度的卡牌（仅处理额外指定编号）")
         
-        for i, card in enumerate(filtered_cards, 1):
-            logger.info(f"处理第 {i}/{total} 张卡牌...")
-            if self.process_card(card):
-                success_count += 1
+        # --- 阶段 2：额外指定编号 ---
+        stage2_numbers = self.extra_numbers.get(self.set_code) if isinstance(self.extra_numbers, dict) else self.extra_numbers
+        if stage2_numbers:
+            # 从完整卡片列表里按编号提取（绕过罕贵度+编号范围过滤）
+            extra_cards = []
+            for card in cards:
+                cn = str(card.get('collector_number', '')).lower()
+                cn_base = cn.rstrip('psz') if len(cn) > 1 else cn  # 去掉末尾 p/s/z 后缀匹配基础编号
+                cn_num = self._parse_collector_number(cn)
+                # 匹配：精确匹配完整字符串 或 数字基础编号匹配
+                match = (
+                    cn in stage2_numbers
+                    or cn_base in stage2_numbers
+                    or (cn_num is not None and cn_num in stage2_numbers)
+                )
+                # 去重：阶段 1 已处理过则跳过
+                if match and cn not in processed_numbers:
+                    extra_cards.append(card)
+            
+            # 最终去重（按 collector_number）
+            seen = set()
+            unique_extra = []
+            for c in extra_cards:
+                cn = str(c.get('collector_number', ''))
+                if cn not in seen:
+                    seen.add(cn)
+                    unique_extra.append(c)
+            extra_cards = unique_extra
+            
+            if extra_cards:
+                logger.info(f"=== 阶段 2/2：额外指定编号（{self.set_code}） {sorted(stage2_numbers, key=str)}，共 {len(extra_cards)} 张 ===")
+                s, f = _process_card_list(extra_cards, "2/2")
+                total_success += s
+                total_failure += f
             else:
-                failure_count += 1
+                logger.info(f"阶段 2/2：额外指定的编号（{self.set_code}）{sorted(stage2_numbers, key=str)} 在阶段 1 已全部处理过，跳过")
+        else:
+            logger.info("阶段 2/2：未指定额外编号，跳过")
         
         # 生成Excel表格
         if self.excel_data:
@@ -1604,9 +1665,9 @@ class MTGCardProcessor:
         duration = (end_time - start_time).total_seconds()
         
         logger.info(f"处理完成！")
-        logger.info(f"总计：{total} 张卡牌")
-        logger.info(f"成功：{success_count} 张")
-        logger.info(f"失败：{failure_count} 张")
+        logger.info(f"总计：{total_success + total_failure} 张卡牌")
+        logger.info(f"成功：{total_success} 张")
+        logger.info(f"失败：{total_failure} 张")
         logger.info(f"耗时：{duration:.2f} 秒")
         logger.info(f"输出目录：{self.set_output_dir}")
         logger.info(f"Excel记录数：{len(self.excel_data)} 条")
@@ -1693,6 +1754,12 @@ class MTGCardProcessorGUI:
         self.card_num_end_var = tk.StringVar(value="")
         ttk.Entry(self.config_frame, textvariable=self.card_num_end_var, width=8, font=self.font).grid(row=3, column=2, sticky=tk.W, padx=40)
         ttk.Label(self.config_frame, text="（留空表示不限制）", font=self.font).grid(row=3, column=2, sticky=tk.W, padx=105)
+        
+        # 额外添加指定编号（绕过罕贵度过滤）
+        ttk.Label(self.config_frame, text="额外编号:", font=self.font).grid(row=4, column=0, sticky=tk.W, pady=5)
+        self.extra_numbers_var = tk.StringVar(value="")
+        ttk.Entry(self.config_frame, textvariable=self.extra_numbers_var, width=40, font=self.font).grid(row=4, column=1, sticky=tk.W, pady=5)
+        ttk.Label(self.config_frame, text="精确: MH3_67 MH2_492；纯编号如 50 自动给所有系列", font=self.font, foreground="gray").grid(row=4, column=2, sticky=tk.W, pady=5)
         
         # 状态显示区域
         self.status_frame = ttk.LabelFrame(self.main_frame, text="处理状态", padding="10")
@@ -1839,6 +1906,39 @@ class MTGCardProcessorGUI:
             start_button.config(state=tk.NORMAL)
             return
         
+        # 解析额外编号（支持精确格式 MH3_67 MH2_492，也支持纯编号 50 自动归到所有当前系列）
+        extra_numbers = {}  # {set_code_upper: {number, ...}}
+        extra_raw = self.extra_numbers_var.get().strip()
+        if extra_raw:
+            tokens = re.split(r"[\s,;，；、]+", extra_raw)
+            for tok in tokens:
+                tok = tok.strip().upper()
+                if not tok:
+                    continue
+                if "_" in tok:
+                    # 精确格式：MH3_67 / MH2_492 / MH3_381Z
+                    parts = tok.split("_", 1)
+                    sc = parts[0]
+                    num_tok = parts[1]
+                    num_set = set()
+                    num_set.add(num_tok)
+                    num_part = MTGCardProcessor._parse_collector_number(num_tok)
+                    if num_part is not None:
+                        num_set.add(num_part)
+                    extra_numbers.setdefault(sc, set()).update(num_set)
+                else:
+                    # 纯编号（无下划线）：归到所有当前处理的系列
+                    num_set = set()
+                    num_set.add(tok)
+                    num_part = MTGCardProcessor._parse_collector_number(tok)
+                    if num_part is not None:
+                        num_set.add(num_part)
+                    for sc in set_codes:
+                        extra_numbers.setdefault(sc, set()).update(num_set)
+            if extra_numbers:
+                summary = ", ".join(f"{k}: {sorted(v, key=str)}" for k, v in sorted(extra_numbers.items()))
+                logger.info(f"额外指定编号: {summary}")
+        
         logger.info("================")
         
         # 禁用开始按钮，防止重复点击
@@ -1861,7 +1961,8 @@ class MTGCardProcessorGUI:
                     output_dir=output_dir,
                     languages=selected_languages,
                     excel_only=excel_only,
-                    card_number_range=card_number_range
+                    card_number_range=card_number_range,
+                    extra_numbers=extra_numbers
                 )
                 
                 # 执行处理
