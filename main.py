@@ -1394,16 +1394,23 @@ class MTGCardProcessor:
                         logger.warning(f"MH2 {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                         return False
 
-        # H1R 特殊规则：#1~40 仅有闪牌
+        # H1R 特殊规则：#1~40 仅有闪牌（强制 _Fonly，不依赖 mtgch 的 finish 字段）
         if set_code.upper() == "H1R":
             num = self._parse_collector_number(collector_number)
             if num is not None and 1 <= num <= 40:
-                if suffix == '_re':
-                    logger.info(f"H1R {num} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
-                    suffix = '_Fonly'
+                if suffix == '_Fonly':
+                    pass  # 已经是闪卡，无需改动
                 elif suffix == '_NFonly':
-                    logger.warning(f"H1R {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
-                    return False
+                    # mtgch 误标为仅平卡 → 强制改为仅闪卡（H1R #1~40 实际只有闪版）
+                    logger.info(f"H1R {num} 号卡 mtgch 标为仅平卡，强制改为仅闪卡 _Fonly")
+                    suffix = '_Fonly'
+                elif suffix == '_re':
+                    logger.info(f"H1R {num} 号卡由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                else:
+                    # 空字符串或其他意外值 → 强制闪卡
+                    logger.info(f"H1R {num} 号卡 suffix 为 '{suffix}'，强制改为 _Fonly 仅闪卡处理")
+                    suffix = '_Fonly'
 
         # 判断是否为闪卡
         is_foil = suffix in ['_re', '_Fonly']
