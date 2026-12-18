@@ -584,6 +584,15 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "H1R":
+            # H1R 系列（摩登新篇1复古框重印）
+            series_name = "摩登新篇1复古框重印"
+            if 1 <= num <= 40:
+                # 平卡/闪卡主样式都是老框；闪卡另有老框 蚀刻由 _get_foil_style_variants 展开
+                return "老框", "老框", series_name
+            else:
+                return "", "", series_name
+
         elif set_code_upper == "H2R":
             # H2R 系列（摩登新篇2复古框重印）
             series_name = "摩登新篇2复古框重印"
@@ -858,6 +867,10 @@ class MTGCardProcessor:
         elif set_code_upper == "MH2":
             langs = ["EN", "JA", "SC"]
 
+        # H1R（摩登新篇1复古框重印）只有英文（无简中、无日文）
+        elif set_code_upper == "H1R":
+            langs = ["EN"]
+
         # 默认：英文 + 日文
         else:
             langs = ["EN", "JA"]
@@ -886,6 +899,8 @@ class MTGCardProcessor:
         if set_code_upper == "PMH3":
             return False
         if set_code_upper == "H2R":
+            return False
+        if set_code_upper == "H1R":
             return False
         if set_code_upper == "M3C":
             # M3C 默认不区分，但 #9~16 闪卡区分
@@ -922,6 +937,13 @@ class MTGCardProcessor:
         )
         set_code_upper = set_code.upper() if set_code else ""
         num = MTGCardProcessor._parse_collector_number(collector_number) if collector_number is not None else None
+
+        # H1R #1~40 闪卡有两种样式：老框 + 老框 蚀刻（H1R 整体不区分美印日印）
+        if set_code_upper == "H1R" and num is not None and 1 <= num <= 40:
+            return [
+                ("老框", "老框", series_name, None),          # 默认不区分（H1R 默认 False）
+                ("老框 蚀刻", "老框 蚀刻", series_name, False),  # 强制不区分
+            ]
 
         # MH2 #381~441 闪卡有两种样式：老框（区分） + 老框 蚀刻（不区分）
         if set_code_upper == "MH2" and num is not None and 381 <= num <= 441:
@@ -1371,6 +1393,17 @@ class MTGCardProcessor:
                     elif suffix == '_NFonly':
                         logger.warning(f"MH2 {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                         return False
+
+        # H1R 特殊规则：#1~40 仅有闪牌
+        if set_code.upper() == "H1R":
+            num = self._parse_collector_number(collector_number)
+            if num is not None and 1 <= num <= 40:
+                if suffix == '_re':
+                    logger.info(f"H1R {num} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"H1R {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
 
         # 判断是否为闪卡
         is_foil = suffix in ['_re', '_Fonly']
