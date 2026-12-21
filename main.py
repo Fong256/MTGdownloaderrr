@@ -9,6 +9,7 @@ import os
 import sys
 import re
 import json
+import shutil
 import logging
 from datetime import datetime
 from PIL import Image
@@ -35,8 +36,90 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# Scryfall 日文印刷缓存：{系列代号: set(日文卡片编号) 或 None(未知)}
+_SCRYFALL_JA_SET_CACHE = {}
+_SCRYFALL_SESSION = None
+
+
+def _get_scryfall_session():
+    """带重试的 Scryfall 会话"""
+    global _SCRYFALL_SESSION
+    if _SCRYFALL_SESSION is None:
+        session = requests.Session()
+        session.headers.update({"User-Agent": "MTGCardTool/1.0"})
+        retries = Retry(total=3, backoff_factor=1, status_forcelist=[429, 500, 502, 503, 504])
+        session.mount('https://', HTTPAdapter(max_retries=retries))
+        _SCRYFALL_SESSION = session
+    return _SCRYFALL_SESSION
+
+
+def _scryfall_set_exists(set_code):
+    """判断 Scryfall 是否收录该系列（用于区分"无日文"与"系列不认识"）"""
+    import urllib.parse
+    url = "https://api.scryfall.com/cards/search?q=set%3A{}&unique=prints&page=1".format(
+        urllib.parse.quote(str(set_code).lower())
+    )
+    try:
+        response = _get_scryfall_session().get(url, timeout=30)
+        if response.status_code == 200:
+            return True
+        if response.status_code == 404:
+            return False
+    except Exception as e:
+        logger.warning(f"Scryfall 系列查询失败（{set_code}）：{e}")
+    return None
+
+
+def _scryfall_japanese_numbers(set_code):
+    """
+    批量获取某系列所有日文印刷的卡片编号
+    :return: set(编号) / set()=该系列确认无日文 / None=查询失败或系列未知（调用方保持原有规则）
+    """
+    import urllib.parse
+    import time
+    key = str(set_code).upper()
+    if key in _SCRYFALL_JA_SET_CACHE:
+        return _SCRYFALL_JA_SET_CACHE[key]
+
+    numbers = set()
+    page = 1
+    while page <= 20:
+        url = "https://api.scryfall.com/cards/search?q=set%3A{}+lang%3Aja&unique=prints&page={}".format(
+            urllib.parse.quote(str(set_code).lower()), page
+        )
+        try:
+            response = _get_scryfall_session().get(url, timeout=30)
+        except Exception as e:
+            logger.warning(f"Scryfall 日文查询失败（{set_code}）：{e}")
+            _SCRYFALL_JA_SET_CACHE[key] = None
+            return None
+
+        if response.status_code == 404:
+            if page == 1:
+                # 无结果：确认系列本身是否被 Scryfall 收录
+                exists = _scryfall_set_exists(set_code)
+                result = set() if exists is True else None
+                _SCRYFALL_JA_SET_CACHE[key] = result
+                return result
+            break
+        if response.status_code != 200:
+            logger.warning(f"Scryfall 日文查询异常（{set_code}）：HTTP {response.status_code}")
+            _SCRYFALL_JA_SET_CACHE[key] = None
+            return None
+
+        payload = response.json()
+        for card in payload.get("data", []):
+            numbers.add(str(card.get("collector_number", "")).lower())
+        if not payload.get("has_more"):
+            break
+        page += 1
+        time.sleep(0.2)
+
+    _SCRYFALL_JA_SET_CACHE[key] = numbers
+    return numbers
+
 class MTGCardProcessor:
-    def __init__(self, set_code, rarities, watermark_path, output_dir, languages=None, excel_only=False, card_number_range=None, extra_numbers=None):
+    def __init__(self, set_code, rarities, watermark_path, output_dir, languages=None, excel_only=False, card_number_range=None, extra_numbers=None, mode="tianyin", split_batches=False, batch_size=35, process_all_numbers=False):
         """
         初始化处理器
         :param set_code: 系列代号
@@ -48,6 +131,10 @@ class MTGCardProcessor:
         :param card_number_range: 卡牌编号范围元组 (min, max)，如 (30, 60)
         :param extra_numbers: dict {系列代号: {编号, ...}}，指定某系列额外强制处理的卡牌编号（绕过罕贵度和编号范围过滤）
                               如 {"MH2": {492, 5}, "MH3": {381, "381z"}}
+        :param mode: 输出模式，"tianyin"=天音模式（默认，原模式），"qianniu"=千牛模式
+        :param split_batches: 是否拆分（千牛模式下按 batch_size 个商品序号打包到一个文件夹）
+        :param batch_size: 拆分时每个文件夹包含的商品序号数量，默认 35
+        :param process_all_numbers: 是否处理所有编号（不按罕贵度过滤）
         """
         self.set_code = set_code.upper()
         self.rarities = rarities
@@ -58,6 +145,10 @@ class MTGCardProcessor:
         self.excel_only = excel_only
         self.card_number_range = card_number_range  # 如 (30, 60) 或 None
         self.extra_numbers = extra_numbers if extra_numbers else {}  # {str(set_code_upper): set}
+        self.mode = mode if mode in ("tianyin", "qianniu") else "tianyin"
+        self.split_batches = split_batches
+        self.batch_size = batch_size if isinstance(batch_size, int) and batch_size > 0 else self.DEFAULT_BATCH_SIZE
+        self.process_all_numbers = process_all_numbers
         self.excel_data = []  # 存储Excel数据
         self.session = self._create_session()
         self.watermark = self._load_watermark()
@@ -116,6 +207,16 @@ class MTGCardProcessor:
             "uncommon": "银牌",
             "common": "铁牌"
         }
+        
+        # 勾选「处理所有编号」：不按罕贵度过滤
+        if self.process_all_numbers:
+            logger.info(f"已勾选处理所有编号，跳过罕贵度过滤，共 {len(cards)} 张卡牌")
+            return list(cards)
+        
+        # 未勾选任何罕贵度：不处理任何编号（额外指定编号仍会在阶段2处理）
+        if not self.rarities:
+            logger.info("未勾选罕贵度且未勾选「处理所有编号」，阶段1不处理任何编号")
+            return []
         
         filtered_cards = []
         for card in cards:
@@ -539,6 +640,310 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "MH1":
+            # MH1 系列（摩登新篇1）
+            series_name = "摩登新篇1"
+            if 250 <= num <= 254:
+                return "大画 基本地", "大画", series_name
+            else:
+                # 其余编号样式名空、样式空（#255 仅有非闪牌，在 process_card 中强制过滤）
+                return "", "", series_name
+
+        elif set_code_upper == "BIG":
+            # BIG 系列（满载而归）
+            series_name = "满载而归"
+            if 31 <= num <= 60:
+                return "异画 宝库", "异画宝库", series_name
+            elif 61 <= num <= 65:
+                # 仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "异画 宝库 浮雕", "异画宝库浮雕", series_name
+                else:
+                    return "", "", series_name
+            elif 66 <= num <= 95:
+                return "扩画", "扩画", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "PBIG":
+            # PBIG 系列（满载而归 带标赠卡）
+            series_name = "满载而归"
+            if 1 <= num <= 30:
+                # 平卡样式「标平」，闪卡样式「标」
+                if is_foil:
+                    return "带标 赠卡", "标", series_name
+                else:
+                    return "带标 赠卡", "标平", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "PMH1":
+            # PMH1 系列（摩登新篇1 带标赠卡）
+            series_name = "摩登新篇1"
+            if num == 1:
+                # 平卡样式「标平」，闪卡样式「标」
+                if is_foil:
+                    return "带标 赠卡", "标", series_name
+                else:
+                    return "带标 赠卡", "标平", series_name
+            elif num == 3:
+                # 仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "纪念", "纪念", series_name
+                else:
+                    return "", "", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "OTP":
+            # OTP 系列（号外新闻）
+            series_name = "号外新闻"
+            if 1 <= num <= 65:
+                return "异画", "异画", series_name
+            elif 66 <= num <= 80:
+                # 仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "异画 质感", "异画质感", series_name
+                else:
+                    return "", "", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "OTC":
+            # OTC 系列（光雷驿镖客指挥官）
+            series_name = "光雷驿镖客指挥官"
+            if 41 <= num <= 76:
+                # 仅有平卡（在 process_card 中强制过滤）
+                return "扩画", "扩画", series_name
+            else:
+                # 其余编号样式名空、样式空（#9~342 仅有平卡）
+                return "", "", series_name
+
+        elif set_code_upper == "MPS":
+            # MPS 系列（卡拉德许发明）
+            series_name = "卡拉德许发明"
+            if 1 <= num <= 54:
+                # 闪卡三种样式（宝藏美印面闪/宝藏比印框闪/宝藏日印框闪）在 SKU 配置中区分
+                return "宝藏", "宝藏", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "MP2":
+            # MP2 系列（阿芒凯祝愿）
+            series_name = "阿芒凯祝愿"
+            if 1 <= num <= 54:
+                return "宝藏", "宝藏", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "EXP":
+            # EXP 系列（赞迪卡远探）
+            series_name = "赞迪卡远探"
+            if 1 <= num <= 45:
+                return "宝藏", "宝藏", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "ZNE":
+            # ZNE 系列（赞迪卡再起）
+            series_name = "赞迪卡再起"
+            if 1 <= num <= 30:
+                # 样式名「Topper 宝藏」，样式为空
+                return "Topper 宝藏", "", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "BRR":
+            # BRR 系列（兄弟之战复古框重印牌）
+            series_name = "兄弟之战复古框重印牌"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            # 64z~126z 图解老框编号（仅有闪牌、仅有英文）
+            if cn_str.endswith('z') and 64 <= num <= 126:
+                if is_foil:
+                    return "图解 老框 编号", "编号", series_name
+                else:
+                    return "", "", series_name
+            elif 1 <= num <= 63:
+                return "老框", "老框", series_name
+            elif 64 <= num <= 126:
+                return "图解老框", "图解老框", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "BRC":
+            # BRC 系列（兄弟之战指挥官）
+            series_name = "兄弟之战指挥官"
+            if (1 <= num <= 20) or (29 <= num <= 36) or (68 <= num <= 211):
+                return "老框", "老框", series_name
+            elif 39 <= num <= 40:
+                # 仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "老框 厚卡", "厚卡", series_name
+                else:
+                    return "", "", series_name
+            elif 41 <= num <= 67:
+                return "扩画", "扩画", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "BRO":
+            # BRO 系列（兄弟之战）
+            series_name = "兄弟之战"
+            if 278 <= num <= 287:
+                return "大画 基本地", "大画", series_name
+            elif 293 <= num <= 300:
+                return "异画", "异画", series_name
+            elif 301 <= num <= 377:
+                return "扩画", "扩画", series_name
+            elif num == 378:
+                # 仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "盒闪 老框", "老框", series_name
+                else:
+                    return "", "", series_name
+            elif num == 379:
+                # 仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "赠卡 老框", "老框", series_name
+                else:
+                    return "", "", series_name
+            elif 380 <= num <= 384:
+                return "特卡", "特卡", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "KTK":
+            # KTK 系列（鞑契可汗）：所有编号样式名空、样式空
+            return "", "", "鞑契可汗"
+
+        elif set_code_upper == "STA":
+            # STA 系列（斯翠海文）：闪卡第二样式（蚀刻）由 _get_foil_style_variants 展开
+            series_name = "斯翠海文"
+            if 1 <= num <= 63:
+                return "秘典", "", series_name
+            elif 64 <= num <= 126:
+                if is_foil:
+                    return "日文 异画 秘典", "异画秘典", series_name
+                else:
+                    return "日文 异画 秘典", "", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "STX":
+            # STX 系列（斯翠海文）
+            series_name = "斯翠海文"
+            if 276 <= num <= 284:
+                return "异画", "异画", series_name
+            elif 285 <= num <= 376:
+                return "扩画", "扩画", series_name
+            elif num == 377:
+                # 仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "赠卡", "赠卡", series_name
+                else:
+                    return "", "", series_name
+            elif 378 <= num <= 382:
+                return "特卡", "特卡", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "LCI":
+            # LCI 系列（依夏兰迷窟）
+            series_name = "依夏兰迷窟"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            # 410a~410f 彩色霓虹异画（仅有闪牌、仅有英文）
+            neon_styles = {
+                "410a": ("彩色 异画 霓虹", "彩色异画"),
+                "410b": ("黄色 异画 霓虹", "黄色异画"),
+                "410c": ("蓝色 异画 霓虹", "蓝色异画"),
+                "410d": ("紫色 异画 霓虹", "紫色异画"),
+                "410e": ("红色 异画 霓虹", "红色异画"),
+                "410f": ("绿色 异画 霓虹", "绿色异画"),
+            }
+            if 287 <= num <= 291:
+                return "大画 基本地", "大画", series_name
+            elif 292 <= num <= 351:
+                return "异画", "异画", series_name
+            elif 353 <= num <= 392:
+                return "扩画", "扩画", series_name
+            elif num == 403:
+                # 仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "盒闪 扩画", "扩画", series_name
+                else:
+                    return "", "", series_name
+            elif num == 404:
+                # 仅有闪牌、仅有英文
+                if is_foil:
+                    return "肥包", "肥包", series_name
+                else:
+                    return "", "", series_name
+            elif 405 <= num <= 409:
+                return "特卡", "特卡", series_name
+            elif cn_str in neon_styles:
+                # 仅有闪牌、仅有英文
+                if is_foil:
+                    style_name, style_type = neon_styles[cn_str]
+                    return style_name, style_type, series_name
+                else:
+                    return "", "", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "PSTX":
+            # PSTX 系列（斯翠海文 推广卡）
+            series_name = "斯翠海文"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('p'):
+                # 带标赠卡：平卡「标平」，闪卡「标」
+                if is_foil:
+                    return "带标 赠卡", "标", series_name
+                else:
+                    return "带标 赠卡", "标平", series_name
+            elif cn_str.endswith('s'):
+                # 现开纪念：仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "现开 纪念", "纪念", series_name
+                else:
+                    return "", "", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "PBRO":
+            # PBRO 系列（兄弟之战 推广卡）
+            series_name = "兄弟之战"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('p'):
+                # 带标赠卡：平卡「标平」，闪卡「标」
+                if is_foil:
+                    return "带标 赠卡", "标", series_name
+                else:
+                    return "带标 赠卡", "标平", series_name
+            elif cn_str.endswith('s'):
+                # 现开纪念：仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "现开 纪念", "纪念", series_name
+                else:
+                    return "", "", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
         elif set_code_upper == "M3C":
             # M3C 系列（摩登新篇3指挥官）
             series_name = "摩登新篇3指挥官"
@@ -791,6 +1196,225 @@ class MTGCardProcessor:
                 return None
         return None
 
+    @staticmethod
+    def _parse_tianyin_record_skus(record):
+        """
+        从一条天音模式记录中解析商品序号与各 SKU 信息（供千牛模式转换使用）
+        :return: (商品序号, [ {color, price, stock, image}, ... ])，SKU 顺序与记录中一致
+        """
+        merchant_code = record[8] or ""
+        custom_attr = record[35] or ""
+        image_str = record[15] or ""
+        sku_str = record[26] or ""
+        sku_map_str = record[27] or ""
+
+        # 槽位 → 颜色分类（取自自定义属性值 1627207:-1001:MH3英文美印闪）
+        slot_color = {}
+        for entry in custom_attr.split(';'):
+            entry = entry.strip()
+            if not entry:
+                continue
+            parts = entry.split(':', 2)
+            if len(parts) == 3:
+                slot_color[parts[1].lstrip('-')] = parts[2]
+
+        # 槽位 → 图片名（取自图片字段 name:2:0:1627207:-1001）
+        slot_image = {}
+        main_image = ""
+        for entry in image_str.split('|;'):
+            entry = entry.strip()
+            if not entry:
+                continue
+            parts = entry.split(':')
+            if len(parts) == 5:
+                slot_image[parts[4].lstrip('-')] = parts[0]
+            elif len(parts) == 4:
+                main_image = parts[0]
+
+        # skuMap：sku编号 → 槽位
+        sku_id_slot = {sid: slot for sid, slot in re.findall(r'(\d+):"1627207:-(\d+);"', sku_map_str)}
+
+        skus = []
+        is_foil = False
+        for entry in sku_str.split(';'):
+            entry = entry.strip()
+            if not entry:
+                continue
+            # sku 格式：价格:数量::sku编号
+            parts = entry.split(':')
+            if len(parts) < 4:
+                continue
+            price, stock, sku_id = parts[0], parts[1], parts[3]
+            slot = sku_id_slot.get(sku_id, "")
+            color = slot_color.get(slot, "")
+            if color.endswith("闪"):
+                is_foil = True
+            skus.append({
+                "color": color,
+                "price": price,
+                "stock": stock,
+                "image": slot_image.get(slot, main_image),
+            })
+
+        # 商品序号：【系列代号】_【卡片编号】_【闪后缀 N/F】
+        product_no = f"{merchant_code}_{'F' if is_foil else 'N'}"
+        return product_no, skus
+
+    @staticmethod
+    def _to_number(value):
+        """字符串转数字，失败返回 None"""
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    def _calc_one_price(self, skus):
+        """
+        计算一口价：取有库存 SKU 中的最低价格；全部无库存时取所有 SKU 的最低价
+        """
+        in_stock = [s for s in skus if (self._to_number(s.get("stock")) or 0) > 0]
+        pool = in_stock if in_stock else skus
+        prices = [p for p in (self._to_number(s.get("price")) for s in pool) if p is not None]
+        if not prices:
+            return ""
+        low = min(prices)
+        return str(int(low)) if low == int(low) else str(low)
+
+    # 同一卡片编号存在多种样式时，按样式名追加商品编号后缀（如 MH2 #381~441 的蚀刻样式）
+    STYLE_PRODUCT_SUFFIXES = {"蚀刻": "_Etched"}
+
+    @classmethod
+    def _style_product_suffix(cls, skus):
+        """
+        根据 SKU 颜色分类判断样式，返回商品编号样式后缀（无匹配返回空串）
+        """
+        for sku in skus:
+            color = sku.get("color", "")
+            for style_text, suffix in cls.STYLE_PRODUCT_SUFFIXES.items():
+                if style_text in color:
+                    return suffix
+        return ""
+
+    def _build_qianniu_data(self):
+        """
+        由天音模式记录构建千牛模式数据
+        :return: (rows, groups) rows=表格行列表, groups=OrderedDict{商品序号: {"base": 记录, "skus": [...]}}
+        """
+        from collections import OrderedDict
+        # 先按基础商品序号分组，判断同一序号是否存在多条记录（即同一编号多种样式）
+        entries_by_base = OrderedDict()
+        for record in self.excel_data:
+            product_no, skus = self._parse_tianyin_record_skus(record)
+            entries_by_base.setdefault(product_no, []).append((record, skus))
+
+        groups = OrderedDict()
+        for base_no, entries in entries_by_base.items():
+            for record, skus in entries:
+                product_no = base_no
+                if len(entries) > 1:
+                    # 多条记录共用同一编号：按样式名追加后缀区分商品编号
+                    product_no += self._style_product_suffix(skus)
+                if product_no not in groups:
+                    groups[product_no] = {"base": record, "skus": []}
+                groups[product_no]["skus"].extend(skus)
+
+        rows = []
+        for product_no, info in groups.items():
+            base = info["base"]
+            one_price = self._calc_one_price(info["skus"])
+            for sku in info["skus"]:
+                rows.append([
+                    product_no,                                       # 商品编号
+                    "潮玩模玩/动漫娱乐周边/三坑娃圈>>收藏卡牌/卡片",      # 类目
+                    base[0],                                          # 宝贝标题
+                    "",                                               # 导购标题
+                    "品牌:威世智; 货号:万智牌; 出售状态:在售; 是否可定制:不可定制; 是否限量:常规发售; 适用年龄:12岁以上",  # 商品属性
+                    base[8],                                          # 商家编码
+                    one_price,                                        # 一口价
+                    "",                                               # 销售属性-商品规格
+                    sku["color"],                                     # 销售属性-颜色分类
+                    "",                                               # 销售属性-套装类型
+                    sku["price"],                                     # 价格
+                    sku["stock"],                                     # 数量
+                    "",                                               # SKU商家编码
+                    "",                                               # SKU参数
+                ])
+        return rows, groups
+
+    def _write_qianniu_excel(self, rows, filename, target_dir=None):
+        """
+        将千牛模式数据写入 Excel
+        :param target_dir: 输出目录，默认系列输出目录（拆分时传批次文件夹）
+        """
+        headers = [
+            "商品编号", "类目", "宝贝标题", "导购标题", "商品属性", "商家编码", "一口价",
+            "销售属性-商品规格", "销售属性-颜色分类", "销售属性-套装类型",
+            "价格", "数量", "SKU商家编码", "SKU参数"
+        ]
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "千牛商品"
+        for col, header in enumerate(headers, 1):
+            ws.cell(row=1, column=col, value=header)
+        for row_idx, row in enumerate(rows, 2):
+            for col_idx, value in enumerate(row, 1):
+                ws.cell(row=row_idx, column=col_idx, value=value)
+        out_dir = target_dir if target_dir else self.set_output_dir
+        os.makedirs(out_dir, exist_ok=True)
+        excel_path = os.path.join(out_dir, filename)
+        wb.save(excel_path)
+        logger.info(f"千牛模式Excel表格已生成: {excel_path}")
+        return excel_path
+
+    # 千牛模式每个商品序号下的固定子文件夹
+    QIANNIU_SUB_DIRS = ["3比4主图", "SKU搜索主图", "白底图", "详情图", "销售属性图", "主图"]
+
+    # 拆分模式下每个文件夹包含的商品序号数量（默认值，可由界面自定义）
+    DEFAULT_BATCH_SIZE = 35
+
+    def _build_qianniu_folders(self, groups, target_dir=None):
+        """
+        为每个商品序号建立固定文件夹结构，并填充详情图、销售属性图与主图
+        :param target_dir: 商品文件夹的父目录，默认系列输出目录（拆分时传批次文件夹）
+        """
+        parent_dir = target_dir if target_dir else self.set_output_dir
+        # 详情图固定图片（项目根目录，兼容打包环境）
+        detail_src = os.path.join(APP_DIR, "详情图_01.jpg")
+        if not os.path.exists(detail_src):
+            detail_src = os.path.join(RESOURCE_DIR, "详情图_01.jpg")
+
+        for product_no, info in groups.items():
+            base_dir = os.path.join(parent_dir, product_no)
+            for sub in self.QIANNIU_SUB_DIRS:
+                os.makedirs(os.path.join(base_dir, sub), exist_ok=True)
+
+            # 详情图：固定图片
+            if os.path.exists(detail_src):
+                shutil.copy2(detail_src, os.path.join(base_dir, "详情图", os.path.basename(detail_src)))
+            else:
+                logger.warning("未找到详情图固定图片 详情图_01.jpg，跳过复制")
+
+            # 销售属性图：每个 SKU 一张，命名为 销售属性图_序号_颜色分类
+            for idx, sku in enumerate(info["skus"], 1):
+                image_name = sku.get("image", "")
+                src = os.path.join(self.set_output_dir, f"{image_name}.png") if image_name else ""
+                if src and os.path.exists(src):
+                    target = f"销售属性图_{idx:02d}_{self.clean_filename(sku['color'])}.png"
+                    shutil.copy2(src, os.path.join(base_dir, "销售属性图", target))
+                else:
+                    logger.warning(f"{product_no} 第 {idx} 个SKU缺少卡图（{image_name or '无图片名'}），跳过复制")
+
+            # 主图：第一个 SKU 使用的图片
+            if info["skus"]:
+                first_image = info["skus"][0].get("image", "")
+                src = os.path.join(self.set_output_dir, f"{first_image}.png") if first_image else ""
+                if src and os.path.exists(src):
+                    shutil.copy2(src, os.path.join(base_dir, "主图", "主图_01.png"))
+                else:
+                    logger.warning(f"{product_no} 主图缺失（{first_image or '无图片名'}），跳过复制")
+
+            logger.info(f"千牛模式文件夹已生成: {base_dir}")
+
     def generate_excel(self):
         """
         生成Excel表格
@@ -803,6 +1427,33 @@ class MTGCardProcessor:
         try:
             # 确保输出目录存在
             os.makedirs(self.set_output_dir, exist_ok=True)
+
+            # 千牛模式：转换表格并生成商品文件夹结构
+            if self.mode == "qianniu":
+                rows, groups = self._build_qianniu_data()
+                if not rows:
+                    logger.warning("千牛模式无数据可导出")
+                    return False
+
+                if self.split_batches:
+                    # 拆分：每 batch_size 个商品序号打包到 {SET}{n} 文件夹，并附该批次文档
+                    from collections import OrderedDict
+                    group_items = list(groups.items())
+                    for start in range(0, len(group_items), self.batch_size):
+                        batch_no = start // self.batch_size + 1
+                        batch_name = f"{self.set_code}{batch_no}"
+                        batch_dir = os.path.join(self.set_output_dir, batch_name)
+                        batch_groups = OrderedDict(group_items[start:start + self.batch_size])
+                        self._build_qianniu_folders(batch_groups, target_dir=batch_dir)
+                        batch_rows = [row for row in rows if row[0] in batch_groups]
+                        self._write_qianniu_excel(batch_rows, f"{batch_name}.xlsx", target_dir=batch_dir)
+                        logger.info(f"拆分批次 {batch_name}: {len(batch_groups)} 个商品，{len(batch_rows)} 条SKU记录")
+                else:
+                    self._build_qianniu_folders(groups)
+
+                self._write_qianniu_excel(rows, f"{self.set_code}_cards_千牛.xlsx")
+                logger.info(f"千牛模式导出完成：{len(groups)} 个商品，{len(rows)} 条SKU记录")
+                return True
 
             if self.set_code.upper() == "TRC":
                 # TRC 分两组导出
@@ -834,10 +1485,30 @@ class MTGCardProcessor:
             return False
     
     @staticmethod
-    def _get_languages(set_code, collector_number, card_detail=None):
+    def _get_languages(set_code, collector_number, card_detail=None, is_foil=None):
         """
         返回该系列/卡片支持的语言代码列表
+        在系列默认规则基础上，按卡牌实际情况自动增删语言：
+        - 简中：按 mtgch 的 zhs_language 判断
+        - 日文：按 Scryfall 是否存在日文印刷判断（查询失败时保持系列默认）
+        """
+        langs = MTGCardProcessor._get_languages_base(set_code, collector_number, card_detail, is_foil)
+
+        # 日文自动检测：确认该系列存在日文数据后，不在日文列表中的编号移除日文
+        if "JA" in langs:
+            ja_numbers = _scryfall_japanese_numbers(set_code)
+            if ja_numbers is not None and str(collector_number).lower() not in ja_numbers:
+                logger.info(f"{set_code} {collector_number} 无日文版本，移除日文SKU")
+                langs = [l for l in langs if l != "JA"]
+
+        return langs
+
+    @staticmethod
+    def _get_languages_base(set_code, collector_number, card_detail=None, is_foil=None):
+        """
+        系列默认语言列表 + 简中动态过滤（不含日文检测）
         :param card_detail: mtgch 返回的卡牌详情 JSON，用于动态判断该卡实际有无官方简中
+        :param is_foil: 是否为闪卡（部分系列闪卡/平卡语言不同，如 ZNE 闪卡无简中）
         :return: list of str，如 ["EN", "JA"] 或 ["EN", "JA", "SC"] 或 ["EN"]
         """
         set_code_upper = set_code.upper() if set_code else ""
@@ -865,6 +1536,109 @@ class MTGCardProcessor:
 
         # MH2（摩登新篇2）有简中版本
         elif set_code_upper == "MH2":
+            langs = ["EN", "JA", "SC"]
+
+        # MH1（摩登新篇1）有简中版本
+        elif set_code_upper == "MH1":
+            langs = ["EN", "JA", "SC"]
+
+        # BIG（满载而归）有简中版本
+        elif set_code_upper == "BIG":
+            langs = ["EN", "JA", "SC"]
+
+        # PBIG（满载而归 带标赠卡）只有英文，直接返回，不参与简中动态补充
+        elif set_code_upper == "PBIG":
+            return ["EN"]
+
+        # PMH1（摩登新篇1 带标赠卡）有简中版本
+        elif set_code_upper == "PMH1":
+            langs = ["EN", "JA", "SC"]
+
+        # OTP（号外新闻）有简中版本，但 #66~80 仅有英文
+        elif set_code_upper == "OTP":
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if num is not None and 66 <= num <= 80:
+                return ["EN"]
+            langs = ["EN", "JA", "SC"]
+
+        # OTC（光雷驿镖客指挥官）有简中版本
+        elif set_code_upper == "OTC":
+            langs = ["EN", "JA", "SC"]
+
+        # MPS（卡拉德许发明）只有英文，直接返回，不参与简中动态补充
+        elif set_code_upper == "MPS":
+            return ["EN"]
+
+        # MP2（阿芒凯祝愿）只有英文，直接返回，不参与简中动态补充
+        elif set_code_upper == "MP2":
+            return ["EN"]
+
+        # EXP（赞迪卡远探）只有英文，直接返回，不参与简中动态补充
+        elif set_code_upper == "EXP":
+            return ["EN"]
+
+        # ZNE（赞迪卡再起）：闪卡无简中，非闪卡有简中
+        elif set_code_upper == "ZNE":
+            if is_foil:
+                return ["EN", "JA"]
+            langs = ["EN", "JA", "SC"]
+
+        # BRR（兄弟之战复古框重印牌）有简中版本，但 #64z~126z 仅有英文
+        elif set_code_upper == "BRR":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if cn_str.endswith('z') and num is not None and 64 <= num <= 126:
+                return ["EN"]
+            langs = ["EN", "JA", "SC"]
+
+        # BRC（兄弟之战指挥官）：有官方简中的卡才加简中，但 #39~40 无简中
+        elif set_code_upper == "BRC":
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if num in (39, 40):
+                return ["EN", "JA"]
+            langs = ["EN", "JA", "SC"]
+
+        # BRO（兄弟之战）有简中版本
+        elif set_code_upper == "BRO":
+            langs = ["EN", "JA", "SC"]
+
+        # LCI（依夏兰迷窟）：#404 与 #410a~410f 仅有英文
+        elif set_code_upper == "LCI":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str == "404" or cn_str in ("410a", "410b", "410c", "410d", "410e", "410f"):
+                return ["EN"]
+            langs = ["EN", "JA"]
+
+        # PSTX（斯翠海文 推广卡）：p 结尾仅英文，s 结尾仅英文+简中
+        elif set_code_upper == "PSTX":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('p'):
+                return ["EN"]
+            if cn_str.endswith('s'):
+                return ["EN", "SC"]
+            langs = ["EN", "JA"]
+
+        # PBRO（兄弟之战 推广卡）：p 结尾仅英文，s 结尾仅英文+简中
+        elif set_code_upper == "PBRO":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('p'):
+                return ["EN"]
+            if cn_str.endswith('s'):
+                return ["EN", "SC"]
+            langs = ["EN", "JA"]
+
+        # STA（斯翠海文）#64~126 只有日文
+        elif set_code_upper == "STA":
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if num is not None and 64 <= num <= 126:
+                return ["JA"]
+            langs = ["EN", "JA"]
+
+        # STX（斯翠海文）有简中版本，但 #377 只有英文
+        elif set_code_upper == "STX":
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if num == 377:
+                return ["EN"]
             langs = ["EN", "JA", "SC"]
 
         # H1R（摩登新篇1复古框重印）只有英文（无简中、无日文）
@@ -902,6 +1676,50 @@ class MTGCardProcessor:
             return False
         if set_code_upper == "H1R":
             return False
+        if set_code_upper == "BIG":
+            return False
+        if set_code_upper == "PBIG":
+            return False
+        if set_code_upper == "PMH1":
+            return False
+        if set_code_upper == "OTP":
+            return False
+        if set_code_upper == "OTC":
+            return False
+        if set_code_upper == "ZNE":
+            return False
+        if set_code_upper == "PBRO":
+            return False
+        if set_code_upper == "PSTX":
+            return False
+        if set_code_upper == "KTK":
+            return False
+        if set_code_upper == "STX" and is_foil and collector_number is not None:
+            # #285~376 扩画 / #377 赠卡 / #378~382 特卡 闪卡不区分美印日印
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if num is not None and ((285 <= num <= 376) or num == 377 or (378 <= num <= 382)):
+                return False
+        if set_code_upper == "LCI" and is_foil and collector_number is not None:
+            # #353~392 扩画 / #403 / #404 / #405~409 / #410a~410f 闪卡不区分美印日印
+            cn_str = str(collector_number).lower()
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if cn_str in ("410a", "410b", "410c", "410d", "410e", "410f"):
+                return False
+            if num is not None and (
+                (353 <= num <= 392) or num == 403 or num == 404 or (405 <= num <= 409)
+            ):
+                return False
+        if set_code_upper == "BRR" and is_foil and collector_number is not None:
+            # 64z~126z 图解老框编号闪卡不区分美印日印
+            cn_str = str(collector_number).lower()
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if cn_str.endswith('z') and num is not None and 64 <= num <= 126:
+                return False
+        if set_code_upper == "BRO" and is_foil and collector_number is not None:
+            # #301~377 扩画 / #378 盒闪老框 / #379 赠卡老框 闪卡不区分美印日印
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if num is not None and ((301 <= num <= 377) or num == 378 or num == 379):
+                return False
         if set_code_upper == "M3C":
             # M3C 默认不区分，但 #9~16 闪卡区分
             if collector_number is not None and is_foil:
@@ -930,7 +1748,7 @@ class MTGCardProcessor:
         返回该编号闪卡的所有样式变体列表
         返回 list of tuple: (style_name, style_type, series_name, distinguish_override)
           - distinguish_override: None=用默认值, True=强制区分美印日印, False=强制不区分
-        大部分系列只返回 1 个变体，仅 MH2 #381~441 闪卡返回 2 个
+        大部分系列只返回 1 个变体，仅 MH2 #262~303 与 #381~441 闪卡返回 2 个
         """
         style_name, style_type, series_name = self.get_style_info(
             set_code, collector_number, is_foil=True
@@ -943,6 +1761,27 @@ class MTGCardProcessor:
             return [
                 ("老框", "老框", series_name, None),          # 默认不区分（H1R 默认 False）
                 ("老框 蚀刻", "老框 蚀刻", series_name, False),  # 强制不区分
+            ]
+
+        # STA #1~63 闪卡有两种样式：秘典（区分） + 秘典 蚀刻（不区分）
+        if set_code_upper == "STA" and num is not None and 1 <= num <= 63:
+            return [
+                ("秘典", "", series_name, None),              # 默认区分
+                ("秘典 蚀刻", "蚀刻", series_name, False),     # 强制不区分
+            ]
+
+        # STA #64~126 闪卡有两种样式：日文 异画 秘典（区分） + 蚀刻（不区分）
+        if set_code_upper == "STA" and num is not None and 64 <= num <= 126:
+            return [
+                ("日文 异画 秘典", "异画秘典", series_name, None),  # 默认区分
+                ("蚀刻", "蚀刻", series_name, False),             # 强制不区分
+            ]
+
+        # MH2 #262~303 闪卡有两种样式：无样式（区分） + 蚀刻（不区分）
+        if set_code_upper == "MH2" and num is not None and 262 <= num <= 303:
+            return [
+                ("", "", series_name, None),              # 无样式，默认区分（MH2 默认 True）
+                ("蚀刻", "蚀刻", series_name, False),      # 强制不区分
             ]
 
         # MH2 #381~441 闪卡有两种样式：老框（区分） + 老框 蚀刻（不区分）
@@ -977,8 +1816,16 @@ class MTGCardProcessor:
         返回完整的 SKU 槽位配置列表
         distinguish_override: None=用 _distinguishes_foil_print 默认值, True/False=强制覆盖
         """
-        languages = MTGCardProcessor._get_languages(set_code, collector_number, card_detail)
+        languages = MTGCardProcessor._get_languages(set_code, collector_number, card_detail, is_foil)
         distinguish = MTGCardProcessor._distinguishes_foil_print(set_code, collector_number, is_foil)
+
+        # MPS 特殊规则：英文闪卡三种印刷，分别对应独立槽位与样式
+        if (set_code or "").upper() == "MPS" and is_foil:
+            return [
+                {"slot": 1001, "lang_label": "英文", "foil_suffix": "", "style_type": "宝藏美印面闪"},
+                {"slot": 1002, "lang_label": "英文", "foil_suffix": "", "style_type": "宝藏比印框闪"},
+                {"slot": 1003, "lang_label": "英文", "foil_suffix": "", "style_type": "宝藏日印框闪"},
+            ]
 
         # 外部覆盖（如 MH2 #381~441 老框蚀刻强制不区分）
         if distinguish_override is not None:
@@ -1010,10 +1857,12 @@ class MTGCardProcessor:
                 })
         else:
             # 不区分（平卡 / PMH3 闪卡）：每种语言一个槽位
+            # 槽位按语言固定：英文1001、日文1002、简中1003，缺失语言跳过
             slot_base = 1000
-            for lang_idx, lang in enumerate(languages):
+            lang_offsets = {"EN": 1, "JA": 2, "SC": 3}
+            for lang in languages:
                 configs.append({
-                    "slot": slot_base + lang_idx + 1,
+                    "slot": slot_base + lang_offsets.get(lang, len(configs) + 1),
                     "lang_label": MTGCardProcessor._lang_label(lang),
                     "foil_suffix": "闪" if is_foil else "",
                 })
@@ -1030,9 +1879,12 @@ class MTGCardProcessor:
         # 宝贝标题格式：
         # 平卡: "【恺】万智牌" + 卡名 + 样式名 + 编号 + 系列代号 + 系列名
         # 闪卡: "【恺】万智牌" + 卡名 + 样式名 + "闪" + 编号 + 系列代号 + 系列名
+        # 区分美印日印的闪卡需在样式名后插入"日印"
         parts = ["【恺】万智牌", card_name]
         if style_name:
             parts.append(style_name)
+        if has_foil_suffix and distinguish_foil_print:
+            parts.append("日印")
         if has_foil_suffix:
             parts.append("闪")
         parts.extend([str(collector_number), set_code])
@@ -1059,10 +1911,12 @@ class MTGCardProcessor:
         image_str = "".join(image_parts)
 
         # 自定义属性值: 1627207:-{slot}:【系列代号】{语言标签}【样式】{闪后缀}; ...
+        # MPS 等系列的样式按槽位不同（cfg 中带 style_type）
         custom_attr_parts = []
         for cfg in sku_configs:
+            cfg_style = cfg.get("style_type", style_type)
             custom_attr_parts.append(
-                f"1627207:-{cfg['slot']}:{set_code}{cfg['lang_label']}{style_type}{cfg['foil_suffix']};"
+                f"1627207:-{cfg['slot']}:{set_code}{cfg['lang_label']}{cfg_style}{cfg['foil_suffix']};"
             )
         custom_attr = "".join(custom_attr_parts)
 
@@ -1394,6 +2248,141 @@ class MTGCardProcessor:
                         logger.warning(f"MH2 {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                         return False
 
+        # MH1 特殊规则：#255 仅有非闪牌
+        if set_code.upper() == "MH1":
+            num = self._parse_collector_number(collector_number)
+            if num == 255:
+                if suffix == '_re':
+                    logger.info("MH1 255 号卡仅保留非闪卡，由 _re 转换为 _NFonly 处理")
+                    suffix = '_NFonly'
+                elif suffix == '_Fonly':
+                    logger.warning("MH1 255 号卡仅非闪卡，但当前卡牌只有闪卡版本，跳过处理")
+                    return False
+
+        # BRC 特殊规则：#39~40 仅有闪牌
+        if set_code.upper() == "BRC":
+            num = self._parse_collector_number(collector_number)
+            if num in (39, 40):
+                if suffix == '_re':
+                    logger.info(f"BRC {num} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"BRC {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # STX 特殊规则：#377 仅有闪牌
+        if set_code.upper() == "STX":
+            num = self._parse_collector_number(collector_number)
+            if num == 377:
+                if suffix == '_re':
+                    logger.info("STX 377 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning("STX 377 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # LCI 特殊规则：#403 / #404 / #410a~410f 仅有闪牌
+        if set_code.upper() == "LCI":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            num = self._parse_collector_number(collector_number)
+            neon = cn_str in ("410a", "410b", "410c", "410d", "410e", "410f")
+            if num in (403, 404) or neon:
+                if suffix == '_re':
+                    logger.info(f"LCI {collector_number} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"LCI {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # PSTX 特殊规则：s 结尾（现开纪念）仅有闪牌
+        if set_code.upper() == "PSTX":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('s'):
+                if suffix == '_re':
+                    logger.info(f"PSTX {collector_number} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"PSTX {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # PBRO 特殊规则：s 结尾（现开纪念）仅有闪牌
+        if set_code.upper() == "PBRO":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('s'):
+                if suffix == '_re':
+                    logger.info(f"PBRO {collector_number} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"PBRO {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # BRO 特殊规则：#378 / #379 仅有闪牌
+        if set_code.upper() == "BRO":
+            num = self._parse_collector_number(collector_number)
+            if num in (378, 379):
+                if suffix == '_re':
+                    logger.info(f"BRO {num} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"BRO {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # BRR 特殊规则：#64z~126z 仅有闪牌
+        if set_code.upper() == "BRR":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            num = self._parse_collector_number(collector_number)
+            if cn_str.endswith('z') and num is not None and 64 <= num <= 126:
+                if suffix == '_re':
+                    logger.info(f"BRR {collector_number} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"BRR {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # OTC 特殊规则：#9~342 仅有非闪牌
+        if set_code.upper() == "OTC":
+            num = self._parse_collector_number(collector_number)
+            if num is not None and 9 <= num <= 342:
+                if suffix == '_re':
+                    logger.info(f"OTC {num} 号卡仅保留非闪卡，由 _re 转换为 _NFonly 处理")
+                    suffix = '_NFonly'
+                elif suffix == '_Fonly':
+                    logger.warning(f"OTC {num} 号卡仅非闪卡，但当前卡牌只有闪卡版本，跳过处理")
+                    return False
+
+        # OTP 特殊规则：#66~80 仅有闪牌
+        if set_code.upper() == "OTP":
+            num = self._parse_collector_number(collector_number)
+            if num is not None and 66 <= num <= 80:
+                if suffix == '_re':
+                    logger.info(f"OTP {num} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"OTP {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # PMH1 特殊规则：#3 仅有闪牌
+        if set_code.upper() == "PMH1":
+            num = self._parse_collector_number(collector_number)
+            if num is not None and num == 3:
+                if suffix == '_re':
+                    logger.info("PMH1 3 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning("PMH1 3 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # BIG 特殊规则：#61~65 仅有闪牌
+        if set_code.upper() == "BIG":
+            num = self._parse_collector_number(collector_number)
+            if num is not None and 61 <= num <= 65:
+                if suffix == '_re':
+                    logger.info(f"BIG {num} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"BIG {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
         # H1R 特殊规则：#1~40 仅有闪牌（强制 _Fonly，不依赖 mtgch 的 finish 字段）
         if set_code.upper() == "H1R":
             num = self._parse_collector_number(collector_number)
@@ -1506,7 +2495,7 @@ class MTGCardProcessor:
             ))
             en_img_f = f"{prefix}{base_name}_en_re_闪" if en_saved_f else ""
             zh_img_f = f"{prefix}{base_name}_zh_re_闪" if zh_saved_f else ""
-            # 闪卡样式变体展开（MH2 #381~441 闪卡有两种样式）
+            # 闪卡样式变体展开（MH2 #262~303 / #381~441 闪卡有两种样式）
             for sname_f, stype_f, sname_series_f, dist_override in self._get_foil_style_variants(set_code, collector_number):
                 actual_distinguish = dist_override if dist_override is not None else distinguish_foil
                 excel_records.append(self._create_excel_record(
@@ -1545,7 +2534,7 @@ class MTGCardProcessor:
         elif suffix == '_Fonly':
             en_img = f"{prefix}{base_name}_en_Fonly" if en_saved_f else ""
             zh_img = f"{prefix}{base_name}_zh_Fonly" if zh_saved_f else ""
-            # 闪卡样式变体展开（MH2 #381~441 闪卡有两种样式）
+            # 闪卡样式变体展开（MH2 #262~303 / #381~441 闪卡有两种样式）
             for sname_f, stype_f, sname_series_f, dist_override in self._get_foil_style_variants(set_code, collector_number):
                 actual_distinguish = dist_override if dist_override is not None else distinguish_foil
                 excel_records.append(self._create_excel_record(
@@ -1721,7 +2710,7 @@ class MTGCardProcessorGUI:
     def __init__(self, root):
         self.root = root
         self.root.title("万智牌卡图下载与处理程序")
-        self.root.geometry("600x500")
+        self.root.geometry("620x560")
         self.root.resizable(True, True)
         
         # 配置字体
@@ -1752,6 +2741,10 @@ class MTGCardProcessorGUI:
             var = tk.BooleanVar(value=True)  # 默认全选
             self.rarity_vars[rarity] = var
             ttk.Checkbutton(self.rarity_frame, text=rarity, variable=var).grid(row=0, column=i, padx=10, sticky=tk.W)
+        # 处理所有编号（不按罕贵度过滤）
+        self.all_numbers_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.rarity_frame, text="处理所有编号", variable=self.all_numbers_var).grid(row=0, column=len(rarity_options), padx=10, sticky=tk.W)
+        ttk.Label(self.rarity_frame, text="（罕贵度全不勾选且未勾选“处理所有编号”= 不处理任何编号，仅处理额外编号）", font=self.font, foreground="gray").grid(row=1, column=0, columnspan=len(rarity_options) + 1, sticky=tk.W, pady=(0, 2))
         
         # 语言选择
         ttk.Label(self.input_frame, text="语言:", font=self.font).grid(row=2, column=0, sticky=tk.W, pady=5)
@@ -1784,6 +2777,23 @@ class MTGCardProcessorGUI:
         # 仅生成Excel选项
         self.excel_only_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(self.config_frame, text="仅生成Excel表格（不下载图片）", variable=self.excel_only_var).grid(row=2, column=0, columnspan=3, sticky=tk.W, pady=5)
+        
+        # 输出模式切换：天音模式（默认）/ 千牛模式
+        mode_frame = ttk.Frame(self.config_frame)
+        mode_frame.grid(row=5, column=0, columnspan=3, sticky=tk.W, pady=5)
+        ttk.Label(mode_frame, text="输出模式:", font=self.font).pack(side=tk.LEFT)
+        self.mode_var = tk.StringVar(value="tianyin")
+        ttk.Radiobutton(mode_frame, text="天音模式", variable=self.mode_var, value="tianyin").pack(side=tk.LEFT, padx=10)
+        ttk.Radiobutton(mode_frame, text="千牛模式", variable=self.mode_var, value="qianniu").pack(side=tk.LEFT, padx=10)
+        
+        # 拆分：每 N 个商品序号打包到一个文件夹（仅千牛模式生效）
+        split_frame = ttk.Frame(self.config_frame)
+        split_frame.grid(row=6, column=0, columnspan=3, sticky=tk.W, pady=5)
+        self.split_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(split_frame, text="拆分（仅千牛模式生效），每", variable=self.split_var).pack(side=tk.LEFT)
+        self.batch_size_var = tk.StringVar(value=str(MTGCardProcessor.DEFAULT_BATCH_SIZE))
+        ttk.Entry(split_frame, textvariable=self.batch_size_var, width=6, font=self.font).pack(side=tk.LEFT, padx=5)
+        ttk.Label(split_frame, text="个商品序号一个文件夹", font=self.font).pack(side=tk.LEFT)
         
         # 卡牌编号范围筛选
         ttk.Label(self.config_frame, text="卡牌编号范围:", font=self.font).grid(row=3, column=0, sticky=tk.W, pady=5)
@@ -1884,15 +2894,12 @@ class MTGCardProcessorGUI:
             messagebox.showerror("错误", "系列代号不能为空")
             return
         
-        # 获取选中的罕贵度
+        # 获取选中的罕贵度与「处理所有编号」
         selected_rarities = []
         for rarity, var in self.rarity_vars.items():
             if var.get():
                 selected_rarities.append(rarity)
-        
-        if not selected_rarities:
-            messagebox.showerror("错误", "至少选择一种罕贵度")
-            return
+        process_all_numbers = self.all_numbers_var.get()
         
         # 获取选中的语言
         selected_languages = []
@@ -1921,13 +2928,30 @@ class MTGCardProcessorGUI:
         # 获取仅生成Excel模式
         excel_only = self.excel_only_var.get()
         
+        # 获取输出模式
+        mode = self.mode_var.get()
+        # 拆分选项（仅千牛模式生效）：可自定义每批商品序号数量
+        split_batches = self.split_var.get() and mode == "qianniu"
+        batch_size = MTGCardProcessor.DEFAULT_BATCH_SIZE
+        if split_batches:
+            try:
+                batch_size = int(self.batch_size_var.get().strip())
+                if batch_size <= 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("错误", "拆分条数必须是大于 0 的整数")
+                return
+        
         # 显示配置信息
         logger.info("=== 开始处理 ===")
         logger.info(f"系列代号: {', '.join(set_codes)}")
-        logger.info(f"选择的罕贵度: {', '.join(selected_rarities)}")
+        logger.info(f"选择的罕贵度: {', '.join(selected_rarities) if selected_rarities else '未选择'}")
+        logger.info(f"处理所有编号: {process_all_numbers}")
         logger.info(f"水印图片路径: {watermark_path}")
         logger.info(f"输出目录: {output_dir}")
         logger.info(f"仅生成Excel: {excel_only}")
+        logger.info(f"输出模式: {'千牛模式' if mode == 'qianniu' else '天音模式'}")
+        logger.info(f"拆分: {split_batches}（每 {batch_size} 个商品序号一个文件夹）")
         
         # 获取卡牌编号范围
         card_num_start = self.card_num_start_var.get().strip()
@@ -2002,7 +3026,11 @@ class MTGCardProcessorGUI:
                     languages=selected_languages,
                     excel_only=excel_only,
                     card_number_range=card_number_range,
-                    extra_numbers=extra_numbers
+                    extra_numbers=extra_numbers,
+                    mode=mode,
+                    split_batches=split_batches,
+                    batch_size=batch_size,
+                    process_all_numbers=process_all_numbers
                 )
                 
                 # 执行处理
