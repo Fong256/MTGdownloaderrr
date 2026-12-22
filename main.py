@@ -1010,7 +1010,7 @@ class MTGCardProcessor:
             # REX 系列（侏罗纪世界）
             series_name = "侏罗纪世界"
             if 21 <= num <= 25:
-                return "大画 基本地", "大画", series_name
+                return "大画 双面 基本地", "大画", series_name
             elif num == 26:
                 return "异画", "异画", series_name
             elif 27 <= num <= 45:
