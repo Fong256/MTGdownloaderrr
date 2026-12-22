@@ -2868,130 +2868,294 @@ class MTGCardProcessorGUI:
     """
     万智牌卡图下载与处理程序GUI界面
     """
+    COLORS = {
+        "bg": "#eef2f7",
+        "card": "#ffffff",
+        "border": "#dbe2ea",
+        "text": "#0f172a",
+        "muted": "#64748b",
+        "primary": "#4f46e5",
+        "primary_hover": "#4338ca",
+        "primary_active": "#3730a3",
+        "header": "#1e1b4b",
+        "header_sub": "#c7d2fe",
+        "console_bg": "#0f172a",
+        "console_fg": "#e2e8f0",
+        "console_muted": "#64748b",
+    }
+
     def __init__(self, root):
         self.root = root
         self.root.title("万智牌卡图下载与处理程序")
-        self.root.geometry("620x560")
-        self.root.resizable(True, True)
-        
-        # 配置字体
-        self.font = ("SimHei", 10)
-        
-        # 创建主框架
-        self.main_frame = ttk.Frame(self.root, padding="20")
-        self.main_frame.pack(fill=tk.BOTH, expand=True)
-        
-        # 创建输入区域
-        self.input_frame = ttk.LabelFrame(self.main_frame, text="输入配置", padding="10")
-        self.input_frame.pack(fill=tk.X, pady=5)
-        
-        # 系列代号输入
-        ttk.Label(self.input_frame, text="系列代号:", font=self.font).grid(row=0, column=0, sticky=tk.W, pady=5)
-        self.set_code_var = tk.StringVar()
-        ttk.Entry(self.input_frame, textvariable=self.set_code_var, width=40, font=self.font).grid(row=0, column=1, sticky=tk.W, pady=5)
-        ttk.Label(self.input_frame, text="例如：MH3 ECL MOM（用空格隔开）", font=self.font, foreground="gray").grid(row=0, column=2, sticky=tk.W, pady=5)
-        
-        # 罕贵度选择
-        ttk.Label(self.input_frame, text="罕贵度:", font=self.font).grid(row=1, column=0, sticky=tk.W, pady=5)
-        self.rarity_frame = ttk.Frame(self.input_frame)
-        self.rarity_frame.grid(row=1, column=1, columnspan=2, sticky=tk.W, pady=5)
-        
-        self.rarity_vars = {}
-        rarity_options = ["秘稀", "金牌", "银牌", "铁牌"]
-        for i, rarity in enumerate(rarity_options):
-            var = tk.BooleanVar(value=True)  # 默认全选
-            self.rarity_vars[rarity] = var
-            ttk.Checkbutton(self.rarity_frame, text=rarity, variable=var).grid(row=0, column=i, padx=10, sticky=tk.W)
-        # 处理所有编号（不按罕贵度过滤）
-        self.all_numbers_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(self.rarity_frame, text="处理所有编号", variable=self.all_numbers_var).grid(row=0, column=len(rarity_options), padx=10, sticky=tk.W)
-        ttk.Label(self.rarity_frame, text="（罕贵度全不勾选且未勾选“处理所有编号”= 不处理任何编号，仅处理额外编号）", font=self.font, foreground="gray").grid(row=1, column=0, columnspan=len(rarity_options) + 1, sticky=tk.W, pady=(0, 2))
-        
-        # 语言选择
-        ttk.Label(self.input_frame, text="语言:", font=self.font).grid(row=2, column=0, sticky=tk.W, pady=5)
-        self.language_frame = ttk.Frame(self.input_frame)
-        self.language_frame.grid(row=2, column=1, columnspan=2, sticky=tk.W, pady=5)
-        
-        self.language_vars = {}
-        language_options = ["中文", "英文"]
-        for i, language in enumerate(language_options):
-            var = tk.BooleanVar(value=True)  # 默认全选
-            self.language_vars[language] = var
-            ttk.Checkbutton(self.language_frame, text=language, variable=var).grid(row=0, column=i, padx=10, sticky=tk.W)
-        
-        # 配置区域
-        self.config_frame = ttk.LabelFrame(self.main_frame, text="高级配置", padding="10")
-        self.config_frame.pack(fill=tk.X, pady=5)
-        
-        # 水印图片路径
-        ttk.Label(self.config_frame, text="水印图片:", font=self.font).grid(row=0, column=0, sticky=tk.W, pady=5)
-        self.watermark_path_var = tk.StringVar(value=DEFAULT_WATERMARK)
-        ttk.Entry(self.config_frame, textvariable=self.watermark_path_var, width=40, font=self.font).grid(row=0, column=1, sticky=tk.W, pady=5)
-        ttk.Button(self.config_frame, text="浏览...", command=self.browse_watermark).grid(row=0, column=2, padx=5, pady=5)
-        
-        # 输出文件夹路径
-        ttk.Label(self.config_frame, text="输出文件夹:", font=self.font).grid(row=1, column=0, sticky=tk.W, pady=5)
-        self.output_dir_var = tk.StringVar(value=APP_DIR)
-        ttk.Entry(self.config_frame, textvariable=self.output_dir_var, width=40, font=self.font).grid(row=1, column=1, sticky=tk.W, pady=5)
-        ttk.Button(self.config_frame, text="浏览...", command=self.browse_output).grid(row=1, column=2, padx=5, pady=5)
-        
-        # 仅生成Excel选项
-        self.excel_only_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(self.config_frame, text="仅生成Excel表格（不下载图片）", variable=self.excel_only_var).grid(row=2, column=0, columnspan=3, sticky=tk.W, pady=5)
-        
-        # 输出模式切换：天音模式（默认）/ 千牛模式
-        mode_frame = ttk.Frame(self.config_frame)
-        mode_frame.grid(row=5, column=0, columnspan=3, sticky=tk.W, pady=5)
-        ttk.Label(mode_frame, text="输出模式:", font=self.font).pack(side=tk.LEFT)
-        self.mode_var = tk.StringVar(value="tianyin")
-        ttk.Radiobutton(mode_frame, text="天音模式", variable=self.mode_var, value="tianyin").pack(side=tk.LEFT, padx=10)
-        ttk.Radiobutton(mode_frame, text="千牛模式", variable=self.mode_var, value="qianniu").pack(side=tk.LEFT, padx=10)
-        
-        # 拆分：每 N 个商品序号打包到一个文件夹（仅千牛模式生效）
-        split_frame = ttk.Frame(self.config_frame)
-        split_frame.grid(row=6, column=0, columnspan=3, sticky=tk.W, pady=5)
-        self.split_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(split_frame, text="拆分（仅千牛模式生效），每", variable=self.split_var).pack(side=tk.LEFT)
-        self.batch_size_var = tk.StringVar(value=str(MTGCardProcessor.DEFAULT_BATCH_SIZE))
-        ttk.Entry(split_frame, textvariable=self.batch_size_var, width=6, font=self.font).pack(side=tk.LEFT, padx=5)
-        ttk.Label(split_frame, text="个商品序号一个文件夹", font=self.font).pack(side=tk.LEFT)
-        
-        # 卡牌编号范围筛选
-        ttk.Label(self.config_frame, text="卡牌编号范围:", font=self.font).grid(row=3, column=0, sticky=tk.W, pady=5)
-        self.card_num_start_var = tk.StringVar(value="")
-        ttk.Label(self.config_frame, text="从", font=self.font).grid(row=3, column=1, sticky=tk.W, padx=5)
-        ttk.Entry(self.config_frame, textvariable=self.card_num_start_var, width=8, font=self.font).grid(row=3, column=1, sticky=tk.W, padx=25)
-        ttk.Label(self.config_frame, text="到", font=self.font).grid(row=3, column=2, sticky=tk.W, padx=5)
-        self.card_num_end_var = tk.StringVar(value="")
-        ttk.Entry(self.config_frame, textvariable=self.card_num_end_var, width=8, font=self.font).grid(row=3, column=2, sticky=tk.W, padx=40)
-        ttk.Label(self.config_frame, text="（留空表示不限制）", font=self.font).grid(row=3, column=2, sticky=tk.W, padx=105)
-        
-        # 额外添加指定编号（绕过罕贵度过滤）
-        ttk.Label(self.config_frame, text="额外编号:", font=self.font).grid(row=4, column=0, sticky=tk.W, pady=5)
-        self.extra_numbers_var = tk.StringVar(value="")
-        ttk.Entry(self.config_frame, textvariable=self.extra_numbers_var, width=40, font=self.font).grid(row=4, column=1, sticky=tk.W, pady=5)
-        ttk.Label(self.config_frame, text="精确: MH3_67 MH2_492；纯编号如 50 自动给所有系列", font=self.font, foreground="gray").grid(row=4, column=2, sticky=tk.W, pady=5)
-        
-        # 状态显示区域
-        self.status_frame = ttk.LabelFrame(self.main_frame, text="处理状态", padding="10")
-        self.status_frame.pack(fill=tk.BOTH, expand=True, pady=5)
-        
-        self.status_text = tk.Text(self.status_frame, width=60, height=10, font=self.font, wrap=tk.WORD)
-        self.status_text.pack(fill=tk.BOTH, expand=True)
-        self.status_scrollbar = ttk.Scrollbar(self.status_text, command=self.status_text.yview)
-        self.status_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        self.status_text.config(yscrollcommand=self.status_scrollbar.set)
-        
-        # 按钮区域
-        self.button_frame = ttk.Frame(self.main_frame)
-        self.button_frame.pack(fill=tk.X, pady=5)
-        
-        ttk.Button(self.button_frame, text="开始处理", command=self.start_process, width=20).pack(side=tk.LEFT, padx=5)
-        ttk.Button(self.button_frame, text="退出", command=self.root.quit, width=20).pack(side=tk.RIGHT, padx=5)
-        
+        self.root.configure(bg=self.COLORS["bg"])
+        self.font_family = self._pick_font_family()
+        self._setup_styles()
+        self._center_window(780, 800)
+        self.root.minsize(700, 680)
+
+        self._build_header()
+
+        # 主内容区
+        self.main_frame = tk.Frame(self.root, bg=self.COLORS["bg"])
+        self.main_frame.pack(fill=tk.BOTH, expand=True, padx=22, pady=(10, 0))
+
+        self._build_basic_section()
+        self._build_advanced_section()
+        self._build_status_section()
+        self._build_footer()
+
         # 重定向日志到文本框
         self.setup_logger()
-    
+
+    # ---------------- 样式与布局工具 ----------------
+    def _pick_font_family(self):
+        try:
+            import tkinter.font as tkfont
+            available = set(tkfont.families(self.root))
+        except Exception:
+            available = set()
+        for name in ("Microsoft YaHei UI", "Microsoft YaHei", "SimHei"):
+            if name in available:
+                return name
+        return "SimHei"
+
+    def _center_window(self, width, height):
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        w = min(width, screen_w - 60)
+        h = min(height, screen_h - 90)
+        x = max(0, (screen_w - w) // 2)
+        y = max(0, (screen_h - h) // 2 - 10)
+        self.root.geometry("%dx%d+%d+%d" % (w, h, x, y))
+
+    def _setup_styles(self):
+        c = self.COLORS
+        fam = self.font_family
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+
+        # 复选框 / 单选框（白底卡片）
+        for name in ("Card.TCheckbutton", "Card.TRadiobutton"):
+            style.configure(name, background=c["card"], foreground=c["text"], font=(fam, 10),
+                            focuscolor=c["card"], padding=2)
+            style.map(name,
+                      background=[("active", c["card"])],
+                      indicatorcolor=[("selected", c["primary"]), ("!selected", "#ffffff")])
+
+        # 输入框
+        style.configure("Card.TEntry", fieldbackground="#ffffff", foreground=c["text"],
+                        bordercolor=c["border"], lightcolor=c["border"], darkcolor=c["border"],
+                        insertcolor=c["text"], padding=(8, 4))
+        style.map("Card.TEntry",
+                  bordercolor=[("focus", c["primary"])],
+                  lightcolor=[("focus", c["primary"])],
+                  darkcolor=[("focus", c["primary"])])
+
+        # 主按钮
+        style.configure("Accent.TButton", background=c["primary"], foreground="#ffffff",
+                        font=(fam, 11, "bold"), borderwidth=0, focusthickness=0, padding=(26, 9))
+        style.map("Accent.TButton",
+                  background=[("disabled", "#a5b4fc"), ("pressed", c["primary_active"]), ("active", c["primary_hover"])],
+                  foreground=[("disabled", "#eef2ff")])
+
+        # 次要按钮（退出）
+        style.configure("Ghost.TButton", background=c["card"], foreground=c["muted"], font=(fam, 10),
+                        bordercolor=c["border"], lightcolor=c["card"], darkcolor=c["card"], padding=(20, 8))
+        style.map("Ghost.TButton",
+                  background=[("active", "#f1f5f9")],
+                  foreground=[("active", c["text"])])
+
+        # 浏览按钮
+        style.configure("Link.TButton", background="#eef2ff", foreground=c["primary"], font=(fam, 9),
+                        borderwidth=0, focusthickness=0, padding=(12, 6))
+        style.map("Link.TButton",
+                  background=[("active", "#e0e7ff")],
+                  foreground=[("active", c["primary_hover"])])
+
+        # 日志区滚动条
+        style.configure("Console.Vertical.TScrollbar", gripcount=0,
+                        background="#334155", darkcolor="#334155", lightcolor="#334155",
+                        troughcolor=c["console_bg"], bordercolor=c["console_bg"], arrowcolor="#94a3b8")
+
+    def _make_card(self, parent, title, expand=False):
+        c = self.COLORS
+        card = tk.Frame(parent, bg=c["card"], highlightbackground=c["border"], highlightthickness=1)
+        card.pack(fill=tk.BOTH if expand else tk.X, expand=expand, pady=(0, 8))
+        header = tk.Frame(card, bg=c["card"])
+        header.pack(fill=tk.X, padx=18, pady=(8, 4))
+        bar = tk.Frame(header, bg=c["primary"], width=4, height=16)
+        bar.pack(side=tk.LEFT)
+        bar.pack_propagate(False)
+        tk.Label(header, text=title, bg=c["card"], fg=c["text"],
+                 font=(self.font_family, 11, "bold")).pack(side=tk.LEFT, padx=(9, 0))
+        body = tk.Frame(card, bg=c["card"])
+        body.pack(fill=tk.BOTH, expand=True, padx=18, pady=(0, 8))
+        return body
+
+    def _form_label(self, parent, text):
+        return tk.Label(parent, text=text, bg=self.COLORS["card"], fg=self.COLORS["text"],
+                        font=(self.font_family, 10), anchor="w")
+
+    def _hint_label(self, parent, text):
+        return tk.Label(parent, text=text, bg=self.COLORS["card"], fg=self.COLORS["muted"],
+                        font=(self.font_family, 9))
+
+    # ---------------- 各区域构建 ----------------
+    def _build_header(self):
+        c = self.COLORS
+        header = tk.Frame(self.root, bg=c["header"], height=72)
+        header.pack(fill=tk.X)
+        header.pack_propagate(False)
+        tk.Label(header, text="万智牌卡图下载与处理程序", bg=c["header"], fg="#ffffff",
+                 font=(self.font_family, 16, "bold")).pack(anchor="w", padx=26, pady=(11, 0))
+        tk.Label(header, text="MTG Downloader  ·  卡图下载 / 淘宝（天音）与千牛上架表生成",
+                 bg=c["header"], fg=c["header_sub"], font=(self.font_family, 9)).pack(anchor="w", padx=27, pady=(3, 0))
+
+    def _build_basic_section(self):
+        c = self.COLORS
+        fam = self.font_family
+        body = self._make_card(self.main_frame, "基本设置")
+        body.grid_columnconfigure(1, weight=1)
+
+        # 系列代号
+        self._form_label(body, "系列代号").grid(row=0, column=0, sticky="w", pady=(0, 2))
+        self.set_code_var = tk.StringVar()
+        ttk.Entry(body, textvariable=self.set_code_var, font=(fam, 11), style="Card.TEntry").grid(
+            row=0, column=1, sticky="ew", pady=(0, 3))
+        self._hint_label(body, "多个系列用空格隔开，例如：MH3 ECL MOM").grid(
+            row=1, column=1, sticky="w", pady=(0, 6))
+
+        # 罕贵度
+        self._form_label(body, "罕贵度").grid(row=2, column=0, sticky="w")
+        self.rarity_frame = tk.Frame(body, bg=c["card"])
+        self.rarity_frame.grid(row=2, column=1, sticky="w")
+        self.rarity_vars = {}
+        for rarity in ["秘稀", "金牌", "银牌", "铁牌"]:
+            var = tk.BooleanVar(value=True)  # 默认全选
+            self.rarity_vars[rarity] = var
+            ttk.Checkbutton(self.rarity_frame, text=rarity, variable=var,
+                            style="Card.TCheckbutton").pack(side=tk.LEFT, padx=(0, 14))
+        tk.Frame(self.rarity_frame, bg=c["border"], width=1, height=18).pack(side=tk.LEFT, padx=(2, 14))
+        # 处理所有编号（不按罕贵度过滤）
+        self.all_numbers_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.rarity_frame, text="处理所有编号", variable=self.all_numbers_var,
+                        style="Card.TCheckbutton").pack(side=tk.LEFT)
+        self._hint_label(body, "罕贵度全不勾选且未勾选「处理所有编号」= 不处理任何编号，仅处理额外编号").grid(
+            row=3, column=1, sticky="w", pady=(2, 6))
+
+        # 语言选择
+        self._form_label(body, "语言").grid(row=4, column=0, sticky="w")
+        self.language_frame = tk.Frame(body, bg=c["card"])
+        self.language_frame.grid(row=4, column=1, sticky="w")
+        self.language_vars = {}
+        for language in ["中文", "英文"]:
+            var = tk.BooleanVar(value=True)  # 默认全选
+            self.language_vars[language] = var
+            ttk.Checkbutton(self.language_frame, text=language, variable=var,
+                            style="Card.TCheckbutton").pack(side=tk.LEFT, padx=(0, 14))
+
+    def _build_advanced_section(self):
+        c = self.COLORS
+        fam = self.font_family
+        body = self._make_card(self.main_frame, "高级配置")
+        body.grid_columnconfigure(1, weight=1)
+
+        # 水印图片路径
+        self._form_label(body, "水印图片").grid(row=0, column=0, sticky="w", pady=2)
+        self.watermark_path_var = tk.StringVar(value=DEFAULT_WATERMARK)
+        ttk.Entry(body, textvariable=self.watermark_path_var, font=(fam, 10), style="Card.TEntry").grid(
+            row=0, column=1, sticky="ew", pady=2)
+        ttk.Button(body, text="浏览…", command=self.browse_watermark, style="Link.TButton").grid(
+            row=0, column=2, padx=(8, 0), pady=2)
+
+        # 输出文件夹路径
+        self._form_label(body, "输出文件夹").grid(row=1, column=0, sticky="w", pady=2)
+        self.output_dir_var = tk.StringVar(value=APP_DIR)
+        ttk.Entry(body, textvariable=self.output_dir_var, font=(fam, 10), style="Card.TEntry").grid(
+            row=1, column=1, sticky="ew", pady=2)
+        ttk.Button(body, text="浏览…", command=self.browse_output, style="Link.TButton").grid(
+            row=1, column=2, padx=(8, 0), pady=2)
+
+        # 卡牌编号范围筛选
+        self._form_label(body, "卡牌编号范围").grid(row=2, column=0, sticky="w", pady=2)
+        range_box = tk.Frame(body, bg=c["card"])
+        range_box.grid(row=2, column=1, columnspan=2, sticky="w", pady=2)
+        tk.Label(range_box, text="从", bg=c["card"], fg=c["text"], font=(fam, 10)).pack(side=tk.LEFT)
+        self.card_num_start_var = tk.StringVar(value="")
+        ttk.Entry(range_box, textvariable=self.card_num_start_var, width=7, font=(fam, 10),
+                  style="Card.TEntry").pack(side=tk.LEFT, padx=(8, 14))
+        tk.Label(range_box, text="到", bg=c["card"], fg=c["text"], font=(fam, 10)).pack(side=tk.LEFT)
+        self.card_num_end_var = tk.StringVar(value="")
+        ttk.Entry(range_box, textvariable=self.card_num_end_var, width=7, font=(fam, 10),
+                  style="Card.TEntry").pack(side=tk.LEFT, padx=(8, 12))
+        self._hint_label(range_box, "留空表示不限制").pack(side=tk.LEFT)
+
+        # 额外添加指定编号（绕过罕贵度过滤）
+        self._form_label(body, "额外编号").grid(row=3, column=0, sticky="w", pady=(2, 2))
+        self.extra_numbers_var = tk.StringVar(value="")
+        ttk.Entry(body, textvariable=self.extra_numbers_var, font=(fam, 10), style="Card.TEntry").grid(
+            row=3, column=1, columnspan=2, sticky="ew", pady=(2, 2))
+        self._hint_label(body, "精确格式：MH3_67 MH2_492；纯编号如 50 自动作用于所有系列").grid(
+            row=4, column=1, columnspan=2, sticky="w", pady=(0, 6))
+
+        # 仅生成 Excel + 输出模式
+        options = tk.Frame(body, bg=c["card"])
+        options.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(2, 4))
+        self.excel_only_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(options, text="仅生成 Excel 表格（不下载图片）", variable=self.excel_only_var,
+                        style="Card.TCheckbutton").pack(side=tk.LEFT)
+        tk.Frame(options, bg=c["border"], width=1, height=18).pack(side=tk.LEFT, padx=14)
+        tk.Label(options, text="输出模式", bg=c["card"], fg=c["text"], font=(fam, 10)).pack(side=tk.LEFT, padx=(0, 6))
+        self.mode_var = tk.StringVar(value="tianyin")
+        ttk.Radiobutton(options, text="天音模式", variable=self.mode_var, value="tianyin",
+                        style="Card.TRadiobutton").pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Radiobutton(options, text="千牛模式", variable=self.mode_var, value="qianniu",
+                        style="Card.TRadiobutton").pack(side=tk.LEFT)
+
+        # 拆分：每 N 个商品序号打包到一个文件夹（仅千牛模式生效）
+        split_box = tk.Frame(body, bg=c["card"])
+        split_box.grid(row=6, column=0, columnspan=3, sticky="w", pady=(0, 2))
+        self.split_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(split_box, text="拆分（仅千牛模式生效），每", variable=self.split_var,
+                        style="Card.TCheckbutton").pack(side=tk.LEFT)
+        self.batch_size_var = tk.StringVar(value=str(MTGCardProcessor.DEFAULT_BATCH_SIZE))
+        ttk.Entry(split_box, textvariable=self.batch_size_var, width=5, font=(fam, 10),
+                  style="Card.TEntry").pack(side=tk.LEFT, padx=6)
+        tk.Label(split_box, text="个商品序号一个文件夹", bg=c["card"], fg=c["text"], font=(fam, 10)).pack(side=tk.LEFT)
+
+    def _build_status_section(self):
+        c = self.COLORS
+        body = self._make_card(self.main_frame, "处理状态", expand=True)
+        console = tk.Frame(body, bg=c["console_bg"])
+        console.pack(fill=tk.BOTH, expand=True)
+        self.status_text = tk.Text(
+            console, height=5, font=("Consolas", 9), wrap=tk.WORD,
+            bg=c["console_bg"], fg=c["console_fg"], insertbackground=c["console_fg"],
+            selectbackground="#334155", selectforeground="#ffffff",
+            relief=tk.FLAT, bd=0, highlightthickness=0, padx=12, pady=10,
+        )
+        self.status_text.tag_config("info", foreground=c["console_fg"])
+        self.status_text.tag_config("warning", foreground="#fbbf24")
+        self.status_text.tag_config("error", foreground="#f87171")
+        self.status_text.tag_config("muted", foreground=c["console_muted"])
+        self.status_text.insert(tk.END, "就绪。填写系列代号后点击「开始处理」。\n", "muted")
+        self.status_scrollbar = ttk.Scrollbar(console, orient=tk.VERTICAL, command=self.status_text.yview,
+                                              style="Console.Vertical.TScrollbar")
+        self.status_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        self.status_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.status_text.config(yscrollcommand=self.status_scrollbar.set)
+
+    def _build_footer(self):
+        footer = tk.Frame(self.main_frame, bg=self.COLORS["bg"])
+        footer.pack(fill=tk.X, pady=(0, 10))
+        self.button_frame = footer
+        self.start_button = ttk.Button(footer, text="开始处理", command=self.start_process, style="Accent.TButton")
+        self.start_button.pack(side=tk.LEFT)
+        ttk.Button(footer, text="退出", command=self.root.quit, style="Ghost.TButton").pack(side=tk.RIGHT)
+
     def setup_logger(self):
         """
         设置日志重定向到文本框
@@ -3000,24 +3164,30 @@ class MTGCardProcessorGUI:
             def __init__(self, text_widget):
                 logging.Handler.__init__(self)
                 self.text_widget = text_widget
-            
+
             def emit(self, record):
                 msg = self.format(record)
+                if record.levelno >= logging.ERROR:
+                    tag = "error"
+                elif record.levelno >= logging.WARNING:
+                    tag = "warning"
+                else:
+                    tag = "info"
                 def append():
-                    self.text_widget.insert(tk.END, msg + "\n")
+                    self.text_widget.insert(tk.END, msg + "\n", tag)
                     self.text_widget.see(tk.END)
                 self.text_widget.after(0, append)
-        
+
         # 创建文本处理器
         text_handler = TextHandler(self.status_text)
         text_handler.setLevel(logging.INFO)
         formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
         text_handler.setFormatter(formatter)
-        
+
         # 获取根日志器并添加处理器
         root_logger = logging.getLogger()
         root_logger.addHandler(text_handler)
-    
+
     def browse_watermark(self):
         """
         浏览水印图片
@@ -3124,11 +3294,9 @@ class MTGCardProcessorGUI:
                 logger.info(f"卡牌编号范围: {card_num_start}-{card_num_end}")
             except ValueError:
                 messagebox.showerror("错误", "卡牌编号必须是数字")
-                start_button.config(state=tk.NORMAL)
                 return
         elif card_num_start or card_num_end:
             messagebox.showerror("错误", "请填写完整的卡牌编号范围（起始和结束）")
-            start_button.config(state=tk.NORMAL)
             return
         
         # 解析额外编号（支持精确格式 MH3_67 MH2_492，也支持纯编号 50 自动归到所有当前系列）
@@ -3167,8 +3335,8 @@ class MTGCardProcessorGUI:
         logger.info("================")
         
         # 禁用开始按钮，防止重复点击
-        start_button = self.button_frame.winfo_children()[0]
-        start_button.config(state=tk.DISABLED)
+        start_button = self.start_button
+        start_button.config(state=tk.DISABLED, text="处理中…")
         
         # 定义后台处理函数
         def process_in_background():
@@ -3205,7 +3373,7 @@ class MTGCardProcessorGUI:
             
             # 处理完成后启用按钮并显示结果
             def show_result():
-                start_button.config(state=tk.NORMAL)
+                start_button.config(state=tk.NORMAL, text="开始处理")
                 if all_success:
                     messagebox.showinfo("成功", f"所有系列处理完成！")
                 else:
