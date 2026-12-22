@@ -1006,6 +1006,62 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "REX":
+            # REX 系列（侏罗纪世界）
+            series_name = "侏罗纪世界"
+            if 21 <= num <= 25:
+                return "大画 基本地", "大画", series_name
+            elif num == 26:
+                return "异画", "异画", series_name
+            elif 27 <= num <= 45:
+                # 仅有闪牌、仅有英文（process_card 强制 _Fonly，语言见 _get_languages_base）
+                if is_foil:
+                    return "徽章", "徽章", series_name
+                else:
+                    return "", "", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "LCC":
+            # LCC 系列（依夏兰迷窟指挥官）
+            series_name = "依夏兰迷窟指挥官"
+            if 17 <= num <= 20:
+                return "异画", "异画", series_name
+            elif 21 <= num <= 68:
+                return "扩画", "扩画", series_name
+            elif 101 <= num <= 120:
+                return "Topper 异画", "异画", series_name
+            elif 121 <= num <= 124:
+                # 仅有闪牌、仅有英文（process_card 强制 _Fonly，语言见 _get_languages_base）
+                if is_foil:
+                    return "厚卡 蚀刻", "厚卡", series_name
+                else:
+                    return "", "", series_name
+            else:
+                # 其余编号（含 69~100、125~370 仅平卡）样式名空、样式空
+                return "", "", series_name
+
+        elif set_code_upper == "PLCI":
+            # PLCI 系列（依夏兰迷窟 推广卡）
+            series_name = "依夏兰迷窟"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('p'):
+                # 带标赠卡：平卡「标平」，闪卡「标」；仅有英文
+                if is_foil:
+                    return "带标 赠卡", "标", series_name
+                else:
+                    return "带标 赠卡", "标平", series_name
+            elif cn_str.endswith('s'):
+                # 现开纪念：仅有闪牌、只有英文+简中（process_card 强制仅闪）
+                if is_foil:
+                    return "现开 纪念", "纪念", series_name
+                else:
+                    return "", "", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -1609,6 +1665,33 @@ class MTGCardProcessor:
                 return ["EN"]
             langs = ["EN", "JA"]
 
+        # REX（侏罗纪世界）有简中；#27~45 仅有英文
+        elif set_code_upper == "REX":
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if num is not None and 27 <= num <= 45:
+                return ["EN"]
+            langs = ["EN", "JA", "SC"]
+
+        # LCC（依夏兰迷窟指挥官）有简中；#121~124 仅有英文；#17~20 闪牌、#69~100、#125~370 无简中
+        elif set_code_upper == "LCC":
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if num is not None and 121 <= num <= 124:
+                return ["EN"]
+            if num is not None and 17 <= num <= 20 and is_foil:
+                return ["EN", "JA"]
+            if num is not None and (69 <= num <= 100 or 125 <= num <= 370):
+                return ["EN", "JA"]
+            langs = ["EN", "JA", "SC"]
+
+        # PLCI（依夏兰迷窟 推广卡）：p 结尾仅英文，s 结尾仅英文+简中，其余有简中
+        elif set_code_upper == "PLCI":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('p'):
+                return ["EN"]
+            if cn_str.endswith('s'):
+                return ["EN", "SC"]
+            langs = ["EN", "JA", "SC"]
+
         # PSTX（斯翠海文 推广卡）：p 结尾仅英文，s 结尾仅英文+简中
         elif set_code_upper == "PSTX":
             cn_str = str(collector_number).lower() if collector_number is not None else ""
@@ -1693,6 +1776,12 @@ class MTGCardProcessor:
         if set_code_upper == "PSTX":
             return False
         if set_code_upper == "KTK":
+            return False
+        if set_code_upper == "REX":
+            return False
+        if set_code_upper == "LCC":
+            return False
+        if set_code_upper == "PLCI":
             return False
         if set_code_upper == "STX" and is_foil and collector_number is not None:
             # #285~376 扩画 / #377 赠卡 / #378~382 特卡 闪卡不区分美印日印
@@ -1869,6 +1958,33 @@ class MTGCardProcessor:
 
         return configs
 
+    @staticmethod
+    def _truncate_title_gbk(title, max_bytes=60):
+        """
+        宝贝标题超过 max_bytes 个 GBK 字节时，在 max_bytes 处截断
+        GBK 编码：汉字/中文标点占 2 字节，ASCII 字符占 1 字节
+        只保留完整字符（不截出半个汉字），截断后字节数 <= max_bytes
+        """
+        if not title:
+            return title
+        encoding = 'gbk'
+        try:
+            title.encode('gbk')
+        except UnicodeEncodeError:
+            # GBK 无法表示的字符（生僻字/表情等）退回 GB18030（GBK 的超集）
+            encoding = 'gb18030'
+        if len(title.encode(encoding)) <= max_bytes:
+            return title
+        result = []
+        total = 0
+        for ch in title:
+            ch_bytes = len(ch.encode(encoding))
+            if total + ch_bytes > max_bytes:
+                break
+            result.append(ch)
+            total += ch_bytes
+        return "".join(result)
+
     def _create_excel_record(self, card_name, style_name, style_type, set_code, collector_number, en_image_name, zh_image_name, has_foil_suffix, language, series_name="", distinguish_foil_print=False, card_detail=None):
         """
         创建一条Excel记录
@@ -1891,7 +2007,12 @@ class MTGCardProcessor:
         if series_name:
             parts.append(series_name)
         baby_title = " ".join(parts)
-        
+        # 标题超过 60 个 GBK 字节时，在 60 字节处截断（只保留完整字符）
+        truncated_title = self._truncate_title_gbk(baby_title)
+        if truncated_title != baby_title:
+            logger.info(f"宝贝标题超过60字节已截断: {baby_title} -> {truncated_title}")
+            baby_title = truncated_title
+
         # 商家编码: 【系列代号】_【卡片编号】
         merchant_code = f"{set_code}_{collector_number}"
 
@@ -2292,6 +2413,46 @@ class MTGCardProcessor:
                     suffix = '_Fonly'
                 elif suffix == '_NFonly':
                     logger.warning(f"LCI {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # REX 特殊规则：#27~45 仅有闪牌（且仅有英文，见 _get_languages_base）
+        if set_code.upper() == "REX":
+            num = self._parse_collector_number(collector_number)
+            if num is not None and 27 <= num <= 45:
+                if suffix == '_re':
+                    logger.info(f"REX {num} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"REX {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # LCC 特殊规则：#69~100、#125~370 仅有非闪牌；#121~124 仅有闪牌
+        if set_code.upper() == "LCC":
+            num = self._parse_collector_number(collector_number)
+            if num is not None and (69 <= num <= 100 or 125 <= num <= 370):
+                if suffix == '_re':
+                    logger.info(f"LCC {num} 号卡仅保留非闪卡，由 _re 转换为 _NFonly 处理")
+                    suffix = '_NFonly'
+                elif suffix == '_Fonly':
+                    logger.warning(f"LCC {num} 号卡仅非闪卡，但当前卡牌只有闪卡版本，跳过处理")
+                    return False
+            elif num is not None and 121 <= num <= 124:
+                if suffix == '_re':
+                    logger.info(f"LCC {num} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"LCC {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # PLCI 特殊规则：s 结尾（现开纪念）仅有闪牌
+        if set_code.upper() == "PLCI":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('s'):
+                if suffix == '_re':
+                    logger.info(f"PLCI {collector_number} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"PLCI {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                     return False
 
         # PSTX 特殊规则：s 结尾（现开纪念）仅有闪牌
