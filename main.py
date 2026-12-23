@@ -1645,16 +1645,16 @@ class MTGCardProcessor:
             if num is not None and (69 <= num <= 100 or 125 <= num <= 370):
                 return ["EN", "JA"]
         elif set_code_upper == "ONE":
-            # #267~271、#325~414、#418/#429/#443/#453/#466/#472：语言只有非瑞文（PH）
-            if num is not None and 267 <= num <= 271:
+            # #267~271、#325~329、#365~369、#414、#418/#429/#443/#453/#466/#472：语言只有非瑞文（PH）
+            if num is not None and (267 <= num <= 271 or 365 <= num <= 369):
                 return ["PH"]
             # #277~281 特卡、#282~283 肥包、#284 盒闪扩画：只有英文
             if num is not None and 277 <= num <= 284:
                 return ["EN"]
-            # #345~364：只有英文（覆盖 #325~414 的非瑞文）
+            # #345~364：只有英文
             if num is not None and 345 <= num <= 364:
                 return ["EN"]
-            if num is not None and 325 <= num <= 414:
+            if num is not None and (325 <= num <= 329 or num == 414):
                 return ["PH"]
             if num is not None and num in (418, 429, 443, 453, 466, 472):
                 return ["PH"]
