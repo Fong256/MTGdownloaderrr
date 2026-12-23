@@ -18,6 +18,16 @@ python -m PyInstaller --clean --noconfirm main.spec
 
 依赖：`requests`、`Pillow`、`openpyxl`（tkinter 随 Python 提供）。
 
+### 底层规则（每次修改代码后强制执行）
+
+改动 `main.py`、`main.spec` 等代码文件后，无需询问，必须依次完成：
+
+1. **重新打包 exe**：`python -m PyInstaller --clean --noconfirm main.spec`（产物 `dist\MTGCardDownloader.exe`）。
+2. **运行 exe**：用 `Start-Process dist\MTGCardDownloader.exe` 后台启动验证，确认正常启动。
+3. **更新 GitHub**：提交并推送到 `origin main`（https://github.com/Fong256/MTGdownloaderrr.git）；`git` 不在 PATH 时用 GitHub Desktop 自带 git：`C:\Users\Lenovo\AppData\Local\GitHubDesktop\app-2.9.6\resources\app\git\cmd\git.exe`。
+
+仅修改文档（`README.md`、`CLAUDE.md`）时可跳过 1、2 步，但仍需提交推送 GitHub。
+
 ---
 
 ## 2. 关键常量与路径
@@ -38,12 +48,14 @@ python -m PyInstaller --clean --noconfirm main.spec
 |---|---|
 | `https://mtgch.com/api/v1/set/{SET}/cards/?unique=id&priority_chinese=true` | 系列卡牌列表（`collector_number`、`rarity`、`finishes`、`card_detail_url`） |
 | `https://mtgch.com/api/v1/card/{SET}/{NUM}/` | 单卡详情（卡名、`zhs_language`、`zhs_image_uris`、`image_uris`、`finishes`） |
-| `https://api.scryfall.com/cards/search?q=set:{set}+lang:ja&unique=prints` | 判断某系列/某编号是否存在**日文印刷**（用于自动去掉日文 SKU） |
+| `https://api.scryfall.com/cards/search?q=set:{set}+lang:ja&unique=prints` | 默认规则：判断某系列/某编号是否存在**日文印刷** |
+| `https://api.scryfall.com/cards/search?q=set:{set}+lang:zhs&unique=prints` | 默认规则：判断某系列/某编号是否存在**简中印刷** |
 
 要点：
 
-- mtgch 的 `zhs_image_uris` 对几乎所有卡都有（含社区翻译图），**只有 `zhs_language` 非空才代表官方出版过简中**。程序只认 `zhs_language`。
-- Scryfall 查询结果按系列缓存在 `_SCRYFALL_JA_SET_CACHE`，整系列只查一次；查询失败/系列未被 Scryfall 收录时返回 `None`，此时**保持系列默认语言不变**，绝不误删日文。
+- mtgch 的 `zhs_image_uris` 对几乎所有卡都有（含社区翻译图），`zhs_language` 仅在 Scryfall 查询失败时作为简中回退判断。
+- Scryfall 查询结果按 `(系列, 语言)` 缓存在 `_SCRYFALL_LANG_SET_CACHE`，整系列每种语言只查一次；查询失败/系列未被 Scryfall 收录时返回 `None`，此时回退到系列默认语言列表（`_get_languages_base`）+ `zhs_language`。
+- 系列显式语言规则（`_get_explicit_languages`，见 §9）直接返回语言列表，**不参与** Scryfall 默认检测。
 
 ---
 
@@ -164,17 +176,21 @@ skuMap：1234:"1627207:-1001;";1235:"1627207:-1002;";...
 
 1. **下载语言**（GUI 勾选「中文 / 英文」）：控制下载哪些卡图，与 SKU 语言无关。
 2. **SKU 语言**（`_get_languages`）：
-   - `_get_languages_base()`：系列默认语言 + 简中动态过滤（`zhs_language` 非空才保留/追加 SC）。
-     部分系列在 base 中**提前 return**（如 `["EN"]`、`["EN","SC"]`、`["JA"]`），表示硬性限制、不走简中动态补充。
-   - 外层再按 Scryfall 判断日文：系列确认收录且该编号不在日文列表 → 移除 JA。
+   - **显式语言规则优先**（`_get_explicit_languages`）：系列刻意强调「有/没有某种语言」的编号直接返回固定语言列表，不经过 Scryfall 检测（如仅英文、仅 `EN+SC`、仅 `JA`、LCI #292~352 三语、LCC #17~20 三语等）。
+   - **默认按 Scryfall 数据**：英文为基准语言；某编号在 Scryfall `lang:ja` 列表中存在 → 有 JA；在 `lang:zhs` 列表中存在 → 有 SC。若只有英文（或只有英文/日文）则只生成对应语言 SKU。
+   - **Scryfall 查询失败/系列未收录**（返回 `None`）时回退：`_get_languages_base()` 系列默认语言 + `zhs_language` 动态过滤（`zhs_language` 非空才保留/追加 SC）。
 3. **展示语言标签**：`EN→英文`、`JA→日文`、`SC→简中`。
 
-简中判定标准（唯一标准）：
+简中判定标准：
 
-| `zhs_language` | 处理 |
+| 情况 | 处理 |
 |---|---|
-| 非空（如 `"Chinese Simplified"`） | 允许 SC：下载简中图、生成简中槽位、简中图名写入 SC 槽位 |
-| 空 | 不下载简中图、不生成 SC 槽位（`zhs_image_uris` 存在也不用） |
+| 命中显式语言规则 | 以显式规则为准 |
+| Scryfall `lang:zhs` 列表包含该编号 | 允许 SC：下载简中图、生成简中槽位、简中图名写入 SC 槽位 |
+| Scryfall `lang:zhs` 列表不包含该编号 | 不生成 SC 槽位（`zhs_image_uris` 存在也不用） |
+| Scryfall 查询失败（回退） | `zhs_language` 非空（如 `"Chinese Simplified"`）→ 允许 SC；为空 → 不生成 SC 槽位 |
+
+> 卡图下载的简中图仍以 `zhs_language` 判断（见 `get_card_images`），与 SKU 语言独立。
 
 ---
 
@@ -268,7 +284,8 @@ skuMap：1234:"1627207:-1001;";1235:"1627207:-1002;";...
 | 函数 | 作用 |
 |---|---|
 | `get_style_info(set_code, cn, is_foil)` | 返回 `(样式名, 样式, 系列名)`，平/闪可不同 |
-| `_get_languages_base()` / `_get_languages()` | 语言列表（+ 简中动态、+ 日文检测） |
+| `_get_explicit_languages()` | 系列刻意强调的语言（硬性覆盖，如仅 EN / EN+SC / 仅 JA / 三语） |
+| `_get_languages_base()` / `_get_languages()` | 语言列表（默认按 Scryfall `ja`/`zhs` 印刷判断；失败时回退系列默认 + `zhs_language`） |
 | `_distinguishes_foil_print(set_code, cn, is_foil)` | 闪卡是否区分美印日印（可细化到编号） |
 | `_is_non_distinguish_foil_style(style_name)` | 全局强制不区分样式集合：`{蚀刻, 异画 质感, 扩画, 肥包, 盒闪 老框, 编号 概念 异画}` |
 | `_get_foil_style_variants()` | 闪卡多样式展开（H1R #1~40、STA、MH2 #262~303/#381~441） |
@@ -308,15 +325,17 @@ skuMap：1234:"1627207:-1001;";1235:"1627207:-1002;";...
 | STX | 斯翠海文 | EN+JA+SC（#377 仅 EN） | 是（#285~382 否） | #377 仅闪 |
 | PSTX | 斯翠海文 | p:EN / s:EN+SC / 其他 EN+JA | 否 | p/s 规则同 PMH3 |
 | PBRO | 兄弟之战 | p:EN / s:EN+SC / 其他 EN+JA | 否 | 同上 |
-| LCI | 依夏兰迷窟 | EN+JA（#404、#410a~f 仅 EN） | 是（#353~409、#410a~f 否） | #403/404/410a~f 仅闪 |
+| LCI | 依夏兰迷窟 | 按 Scryfall（#292~352 强制 EN+JA+SC；#404、#410a~f 仅 EN） | 是（#353~409、#410a~f 否） | #403/404/410a~f 仅闪 |
 | M3C | 摩登新篇3指挥官 | EN+JA+SC | 否（#9~16 闪卡例外：是） | 详见 12.4 |
 | H1R | 摩登新篇1复古框重印 | EN | 否 | #1~40 强制仅闪 + 双样式 |
 | H2R | 摩登新篇2复古框重印 | EN+JA+SC | 否 | #1~16 老框 |
 | REX | 侏罗纪世界 | EN+JA+SC（#27~45 仅 EN） | 否 | #21~25 大画 双面 基本地；#26 异画；#27~45 徽章、仅闪、仅英文 |
-| LCC | 依夏兰迷窟指挥官 | EN+JA+SC（#17~20 闪牌、#69~100、#125~370 无 SC；#121~124 仅 EN） | 否 | #17~20 异画；#21~68 扩画；#101~120 Topper 异画；#121~124 厚卡 蚀刻、仅闪、仅英文；#69~100/#125~370 仅平 |
+| LCC | 依夏兰迷窟指挥官 | 按 Scryfall（#17~20 强制 EN+JA+SC；#69~100、#125~370 仅 EN+JA；#121~124 仅 EN） | 否 | #17~20 异画；#21~68 扩画；#101~120 Topper 异画；#121~124 厚卡 蚀刻、仅闪、仅英文；#69~100/#125~370 仅平 |
 | PLCI | 依夏兰迷窟 | EN+JA+SC（p 仅 EN；s 仅 EN+SC） | 否 | p：带标 赠卡（平「标平」/闪「标」）；s：现开 纪念、仅闪、仅英文+简中 |
 
-> 未收录的系列代号：`get_style_info` 返回 `("", "", "")`，语言默认 EN+JA，闪卡区分。
+> 「默认语言」列列出系列可能语言与显式限制；未显式锁定语言的编号逐卡按 Scryfall `lang:ja` / `lang:zhs` 实际印刷过滤（见 §9）。
+>
+> 未收录的系列代号：`get_style_info` 返回 `("", "", "")`，语言默认按 Scryfall 判断（查询失败回退 EN+JA），闪卡区分。
 
 ### 12.2 编号 → 样式明细（按系列）
 
@@ -466,6 +485,8 @@ skuMap：1234:"1627207:-1001;";1235:"1627207:-1002;";...
 
 **LCI**：#287~291 大画 基本地 / 大画；#292~351 异画 / 异画；#353~392 扩画 / 扩画（闪卡不区分）；#403 闪：盒闪 扩画 / 扩画（仅闪、不区分）；#404 闪：肥包 / 肥包（仅闪、仅英文、不区分）；#405~409 特卡 / 特卡（闪卡不区分）；#410a~f 闪：{彩色/黄色/蓝色/紫色/红色/绿色} 异画 霓虹，样式 {彩色/黄色/蓝色/紫色/红色/绿色}异画（仅闪、仅英文、不区分）；其余空。
 
+**LCI 语言**：#292~352 强制 EN+JA+SC（三语，不因 Scryfall 缺记录移除日文/简中）；#404、#410a~f 仅 EN；其余编号按 Scryfall 默认（`lang:ja` / `lang:zhs` 是否有该编号印刷）。
+
 **M3C**
 | 编号 | 平卡 | 闪卡 | 区分 | 限制 |
 |---|---|---|---|---|
@@ -491,19 +512,19 @@ skuMap：1234:"1627207:-1001;";1235:"1627207:-1002;";...
 | 26 | 异画 / 异画 | |
 | 27~45 | 徽章 / 徽章 | 仅闪、仅英文 |
 
-其余编号样式名空、样式空、系列名「侏罗纪世界」。默认语言 EN+JA+SC（简中按 `zhs_language` 动态过滤）；#27~45 硬限制仅 EN。
+其余编号样式名空、样式空、系列名「侏罗纪世界」。默认按 Scryfall 判断（失败回退 EN+JA+SC + `zhs_language`）；#27~45 硬限制仅 EN。
 
 **LCC**（依夏兰迷窟指挥官，不区分美印日印，有简中）：
 | 编号 | 样式名 / 样式 | 限制 |
 |---|---|---|
-| 17~20 | 异画 / 异画 | 闪牌无简中（平卡可简中） |
+| 17~20 | 异画 / 异画 | 平卡、闪卡均为 EN+JA+SC（强制三语） |
 | 21~68 | 扩画 / 扩画 | |
 | 69~100 | 空（系列名「依夏兰迷窟指挥官」） | 仅平、无简中 |
 | 101~120 | Topper 异画 / 异画 | |
 | 121~124 | 厚卡 蚀刻 / 厚卡 | 仅闪、仅英文 |
 | 125~370 | 空（系列名「依夏兰迷窟指挥官」） | 仅平、无简中 |
 
-其余编号样式名空、样式空、系列名「依夏兰迷窟指挥官」。默认语言 EN+JA+SC（简中按 `zhs_language` 动态过滤）；#17~20 闪牌、#69~100、#125~370 硬限制 EN+JA（无简中，不走简中动态补充）；#121~124 硬限制仅 EN。
+其余编号样式名空、样式空、系列名「依夏兰迷窟指挥官」。**语言**：#17~20 强制 EN+JA+SC（平卡、闪卡相同）；#69~100、#125~370 硬限制 EN+JA；#121~124 硬限制仅 EN；其余编号按 Scryfall 默认（`lang:ja` / `lang:zhs`；查询失败回退 EN+JA+SC + `zhs_language`）。
 
 **PLCI**（依夏兰迷窟 推广卡，不区分美印日印，有简中，系列名「依夏兰迷窟」）：
 | 编号 | 样式名 / 样式 | 限制 |
@@ -511,14 +532,14 @@ skuMap：1234:"1627207:-1001;";1235:"1627207:-1002;";...
 | `p` 结尾 | 带标 赠卡 / 平卡「标平」、闪卡「标」 | 只有英文 |
 | `s` 结尾 | 现开 纪念 / 纪念（仅闪卡返回样式，平卡返回空） | 仅闪、只有英文+简中 |
 
-其余编号样式名空、样式空、系列名「依夏兰迷窟」。默认语言 EN+JA+SC（简中按 `zhs_language` 动态过滤）；`p` 结尾硬限制仅 EN；`s` 结尾硬限制 EN+SC。
+其余编号样式名空、样式空、系列名「依夏兰迷窟」。剩余编号按 Scryfall 默认（失败回退 EN+JA+SC + `zhs_language`）；`p` 结尾硬限制仅 EN；`s` 结尾硬限制 EN+SC。
 
 ---
 
 ## 13. 给系列加/改规则的 Checklist
 
 1. `get_style_info()` 加分支：样式名 / 样式 / 系列名；「仅闪/仅平」时平卡态返回空样式。
-2. `_get_languages_base()` 加分支：有简中 → `["EN","JA","SC"]`；硬限制 → 提前 `return`。
+2. 语言规则：刻意指定「有/没有某种语言」→ `_get_explicit_languages()` 加分支直接 `return [...]`（优先级最高，不经过 Scryfall）；仅系列回退默认 → `_get_languages_base()` 的 `sc_series` 判断。默认语言由 Scryfall `ja`/`zhs` 自动判断，无需逐卡写规则。
 3. `_distinguishes_foil_print()`：整系列不区分 → 提前 `return False`；编号级 → 加带 `is_foil` 的判断。
 4. `_is_non_distinguish_foil_style()`：新增「全局强制不区分」的样式名。
 5. `_get_foil_style_variants()`：同编号多样式闪卡 → 返回多个 `(样式名, 样式, 系列名, distinguish_override)`。
@@ -549,8 +570,10 @@ print(C._distinguishes_foil_print('BRO', '360', True))
 | 槽位按语言固定 | EN=1001/1002（区分）或 1001（不区分），JA=1003/1004 或 1002，SC=1005/1006 或 1003；缺失语言跳过但**不改编号** |
 | `is_foil` 来源 | 记录构建阶段用 `suffix` 判断；`get_style_info` 被调用两次（平/闪各一次） |
 | 后缀解析 | `_parse_collector_number` 只取数字（`381z`→381、`1701a`→1701），字母/符号语义必须在调用处用原始字符串判断 |
-| 简中判定 | 只认 `zhs_language`，`zhs_image_uris` 恒存在，不能作为依据 |
-| Scryfall 失败 | 返回 `None` → 保持系列默认语言，禁止据此删除日文 |
+| 显式语言规则 | `_get_explicit_languages` 优先于 Scryfall；「仅有/仅无某语言」「强制多语」都写在这里 |
+| 默认语言判定 | 按 Scryfall `lang:ja` / `lang:zhs` 列表包含该编号决定 JA/SC；只有英文或英文/日文时只生成对应语言 SKU |
+| 简中回退判定 | 仅在 Scryfall 查询失败时用 `zhs_language`；`zhs_image_uris` 恒存在，不能作为依据 |
+| Scryfall 失败 | 返回 `None` → 回退 `_get_languages_base` + `zhs_language`，禁止据此删除语言 |
 | 标题「日印」 | 仅当 `has_foil_suffix` 且 `distinguish_foil_print` 为真时插入 |
 | 千牛图片名 | 依赖天音输出目录里的平铺 PNG，**不要移动/删除天音图片后再跑千牛** |
 | 拆分条数 | 必须 > 0 的整数，非法值直接中断处理 |
@@ -567,6 +590,9 @@ print(C._distinguishes_foil_print('BRO', '360', True))
 
 ## 15. 近期变更摘要
 
+- 语言判定调整：默认按 Scryfall `lang:ja` / `lang:zhs` 实际印刷判断（只有英文或英文/日文时只生成对应语言 SKU）；系列显式语言规则统一移入 `_get_explicit_languages()` 且优先于 Scryfall。
+- LCI：#292~352 强制 EN+JA+SC（修正部分编号因 Scryfall 缺记录被误删日文）。
+- LCC：#17~20 改为平卡、闪卡均为 EN+JA+SC（修正闪卡缺少简中 SKU）。
 - GUI 界面重做（仅界面层，后端 `MTGCardProcessor` 处理逻辑不变）：深色标题栏 + 卡片分区、统一配色与按钮样式、日志区彩色分级输出；顺带修复编号范围校验报错时的按钮引用异常。
 - REX #21~25 样式名由「大画 基本地」改为「大画 双面 基本地」（样式仍为「大画」）。
 - 新增 PLCI（依夏兰迷窟 推广卡）系列规则（不区分美印日印、有简中；p 结尾带标 赠卡仅英文；s 结尾现开 纪念仅闪、仅英文+简中）。

@@ -36,8 +36,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Scryfall 日文印刷缓存：{系列代号: set(日文卡片编号) 或 None(未知)}
-_SCRYFALL_JA_SET_CACHE = {}
+# Scryfall 语言印刷缓存：{(系列代号, 语言): set(卡片编号) 或 None(未知)}
+# 语言使用 Scryfall 代码：ja=日文、zhs=简中
+_SCRYFALL_LANG_SET_CACHE = {}
 _SCRYFALL_SESSION = None
 
 
@@ -70,28 +71,30 @@ def _scryfall_set_exists(set_code):
     return None
 
 
-def _scryfall_japanese_numbers(set_code):
+def _scryfall_language_numbers(set_code, lang):
     """
-    批量获取某系列所有日文印刷的卡片编号
-    :return: set(编号) / set()=该系列确认无日文 / None=查询失败或系列未知（调用方保持原有规则）
+    批量获取某系列所有指定语言印刷的卡片编号
+    :param lang: Scryfall 语言代码（ja=日文、zhs=简中，也支持 en 等）
+    :return: set(编号) / set()=该系列确认无该语言印刷 / None=查询失败或系列未知（调用方保持原有规则）
     """
     import urllib.parse
     import time
-    key = str(set_code).upper()
-    if key in _SCRYFALL_JA_SET_CACHE:
-        return _SCRYFALL_JA_SET_CACHE[key]
+    key = (str(set_code).upper(), str(lang).lower())
+    if key in _SCRYFALL_LANG_SET_CACHE:
+        return _SCRYFALL_LANG_SET_CACHE[key]
 
+    lang_code = str(lang).lower()
     numbers = set()
     page = 1
     while page <= 20:
-        url = "https://api.scryfall.com/cards/search?q=set%3A{}+lang%3Aja&unique=prints&page={}".format(
-            urllib.parse.quote(str(set_code).lower()), page
+        url = "https://api.scryfall.com/cards/search?q=set%3A{}+lang%3A{}&unique=prints&page={}".format(
+            urllib.parse.quote(str(set_code).lower()), urllib.parse.quote(lang_code), page
         )
         try:
             response = _get_scryfall_session().get(url, timeout=30)
         except Exception as e:
-            logger.warning(f"Scryfall 日文查询失败（{set_code}）：{e}")
-            _SCRYFALL_JA_SET_CACHE[key] = None
+            logger.warning(f"Scryfall {lang_code} 查询失败（{set_code}）：{e}")
+            _SCRYFALL_LANG_SET_CACHE[key] = None
             return None
 
         if response.status_code == 404:
@@ -99,12 +102,12 @@ def _scryfall_japanese_numbers(set_code):
                 # 无结果：确认系列本身是否被 Scryfall 收录
                 exists = _scryfall_set_exists(set_code)
                 result = set() if exists is True else None
-                _SCRYFALL_JA_SET_CACHE[key] = result
+                _SCRYFALL_LANG_SET_CACHE[key] = result
                 return result
             break
         if response.status_code != 200:
-            logger.warning(f"Scryfall 日文查询异常（{set_code}）：HTTP {response.status_code}")
-            _SCRYFALL_JA_SET_CACHE[key] = None
+            logger.warning(f"Scryfall {lang_code} 查询异常（{set_code}）：HTTP {response.status_code}")
+            _SCRYFALL_LANG_SET_CACHE[key] = None
             return None
 
         payload = response.json()
@@ -115,8 +118,13 @@ def _scryfall_japanese_numbers(set_code):
         page += 1
         time.sleep(0.2)
 
-    _SCRYFALL_JA_SET_CACHE[key] = numbers
+    _SCRYFALL_LANG_SET_CACHE[key] = numbers
     return numbers
+
+
+def _scryfall_japanese_numbers(set_code):
+    """兼容旧调用：获取某系列所有日文印刷的卡片编号"""
+    return _scryfall_language_numbers(set_code, "ja")
 
 class MTGCardProcessor:
     def __init__(self, set_code, rarities, watermark_path, output_dir, languages=None, excel_only=False, card_number_range=None, extra_numbers=None, mode="tianyin", split_batches=False, batch_size=35, process_all_numbers=False):
@@ -1014,7 +1022,7 @@ class MTGCardProcessor:
             elif num == 26:
                 return "异画", "异画", series_name
             elif 27 <= num <= 45:
-                # 仅有闪牌、仅有英文（process_card 强制 _Fonly，语言见 _get_languages_base）
+                # 仅有闪牌、仅有英文（process_card 强制 _Fonly，语言见 _get_explicit_languages）
                 if is_foil:
                     return "徽章", "徽章", series_name
                 else:
@@ -1033,7 +1041,7 @@ class MTGCardProcessor:
             elif 101 <= num <= 120:
                 return "Topper 异画", "异画", series_name
             elif 121 <= num <= 124:
-                # 仅有闪牌、仅有英文（process_card 强制 _Fonly，语言见 _get_languages_base）
+                # 仅有闪牌、仅有英文（process_card 强制 _Fonly，语言见 _get_explicit_languages）
                 if is_foil:
                     return "厚卡 蚀刻", "厚卡", series_name
                 else:
@@ -1541,201 +1549,145 @@ class MTGCardProcessor:
             return False
     
     @staticmethod
+    def _get_explicit_languages(set_code, collector_number, is_foil=None):
+        """
+        系列刻意指定的语言（硬性覆盖，直接返回，不参与 Scryfall 默认检测）
+        返回 None 表示没有显式语言规则，由 _get_languages 按 Scryfall 数据判断
+        """
+        set_code_upper = set_code.upper() if set_code else ""
+        cn_str = str(collector_number).lower() if collector_number is not None else ""
+        num = MTGCardProcessor._parse_collector_number(collector_number)
+
+        if set_code_upper == "PMH3":
+            # p 带标赠卡仅英文；s 现开纪念 英文+简中
+            if cn_str.endswith('p'):
+                return ["EN"]
+            if cn_str.endswith('s'):
+                return ["EN", "SC"]
+        elif set_code_upper == "PBIG":
+            return ["EN"]
+        elif set_code_upper == "MPS":
+            return ["EN"]
+        elif set_code_upper == "MP2":
+            return ["EN"]
+        elif set_code_upper == "EXP":
+            return ["EN"]
+        elif set_code_upper == "OTP" and num is not None and 66 <= num <= 80:
+            return ["EN"]
+        elif set_code_upper == "ZNE" and is_foil:
+            # 闪卡无简中
+            return ["EN", "JA"]
+        elif set_code_upper == "BRR" and cn_str.endswith('z') and num is not None and 64 <= num <= 126:
+            return ["EN"]
+        elif set_code_upper == "BRC" and num in (39, 40):
+            return ["EN", "JA"]
+        elif set_code_upper == "LCI":
+            # #404、#410a~410f 仅有英文
+            if cn_str == "404" or cn_str in ("410a", "410b", "410c", "410d", "410e", "410f"):
+                return ["EN"]
+            # #292~352 有简中/英文/日文（Scryfall 部分编号缺记录，显式保留三语）
+            if num is not None and 292 <= num <= 352:
+                return ["EN", "JA", "SC"]
+        elif set_code_upper == "REX" and num is not None and 27 <= num <= 45:
+            return ["EN"]
+        elif set_code_upper == "LCC":
+            # #17~20 有简中/英文/日文（平卡、闪卡相同）
+            if num is not None and 17 <= num <= 20:
+                return ["EN", "JA", "SC"]
+            if num is not None and 121 <= num <= 124:
+                return ["EN"]
+            if num is not None and (69 <= num <= 100 or 125 <= num <= 370):
+                return ["EN", "JA"]
+        elif set_code_upper == "PLCI":
+            if cn_str.endswith('p'):
+                return ["EN"]
+            if cn_str.endswith('s'):
+                return ["EN", "SC"]
+        elif set_code_upper == "PSTX":
+            if cn_str.endswith('p'):
+                return ["EN"]
+            if cn_str.endswith('s'):
+                return ["EN", "SC"]
+        elif set_code_upper == "PBRO":
+            if cn_str.endswith('p'):
+                return ["EN"]
+            if cn_str.endswith('s'):
+                return ["EN", "SC"]
+        elif set_code_upper == "STA" and num is not None and 64 <= num <= 126:
+            return ["JA"]
+        elif set_code_upper == "STX" and num == 377:
+            return ["EN"]
+        elif set_code_upper == "H1R":
+            return ["EN"]
+
+        return None
+
+    @staticmethod
     def _get_languages(set_code, collector_number, card_detail=None, is_foil=None):
         """
         返回该系列/卡片支持的语言代码列表
-        在系列默认规则基础上，按卡牌实际情况自动增删语言：
-        - 简中：按 mtgch 的 zhs_language 判断
-        - 日文：按 Scryfall 是否存在日文印刷判断（查询失败时保持系列默认）
+        1. 显式语言规则（_get_explicit_languages）优先，直接生效
+        2. 默认按 Scryfall 数据判断该编号实际存在的语言印刷：
+           英文（基准）+ 日文（lang:ja 列表包含该编号）+ 简中（lang:zhs 列表包含该编号）
+        3. Scryfall 查询失败/系列未收录时回退到系列默认规则（_get_languages_base + zhs_language）
         """
-        langs = MTGCardProcessor._get_languages_base(set_code, collector_number, card_detail, is_foil)
+        explicit = MTGCardProcessor._get_explicit_languages(set_code, collector_number, is_foil)
+        if explicit is not None:
+            return explicit
 
-        # 日文自动检测：确认该系列存在日文数据后，不在日文列表中的编号移除日文
-        if "JA" in langs:
-            ja_numbers = _scryfall_japanese_numbers(set_code)
-            if ja_numbers is not None and str(collector_number).lower() not in ja_numbers:
-                logger.info(f"{set_code} {collector_number} 无日文版本，移除日文SKU")
-                langs = [l for l in langs if l != "JA"]
+        base = MTGCardProcessor._get_languages_base(set_code, collector_number, card_detail, is_foil)
+        cn_str = str(collector_number).lower() if collector_number is not None else ""
+
+        # 英文：基准语言
+        langs = ["EN"] if "EN" in base else []
+
+        # 日文：按 Scryfall 是否存在日文印刷判断
+        ja_numbers = _scryfall_language_numbers(set_code, "ja")
+        if ja_numbers is None:
+            include_ja = "JA" in base
+        else:
+            include_ja = cn_str in ja_numbers
+        if include_ja:
+            langs.append("JA")
+
+        # 简中：按 Scryfall 是否存在简中印刷判断；查询失败时回退 zhs_language
+        zhs_numbers = _scryfall_language_numbers(set_code, "zhs")
+        if zhs_numbers is None:
+            if card_detail is not None:
+                zhs_lang = card_detail.get('zhs_language') if isinstance(card_detail, dict) else None
+                include_sc = bool(zhs_lang)
+            else:
+                include_sc = "SC" in base
+        else:
+            include_sc = cn_str in zhs_numbers
+        if include_sc:
+            langs.append("SC")
 
         return langs
 
     @staticmethod
     def _get_languages_base(set_code, collector_number, card_detail=None, is_foil=None):
         """
-        系列默认语言列表 + 简中动态过滤（不含日文检测）
-        :param card_detail: mtgch 返回的卡牌详情 JSON，用于动态判断该卡实际有无官方简中
-        :param is_foil: 是否为闪卡（部分系列闪卡/平卡语言不同，如 ZNE 闪卡无简中）
-        :return: list of str，如 ["EN", "JA"] 或 ["EN", "JA", "SC"] 或 ["EN"]
+        系列默认语言列表（软规则：仅在 Scryfall 查询失败/系列未收录时作为回退）
+        刻意强调的语言限制/补充见 _get_explicit_languages
+        :param card_detail: mtgch 返回的卡牌详情 JSON，回退时用于判断该卡有无官方简中（zhs_language）
+        :return: list of str，如 ["EN", "JA"] 或 ["EN", "JA", "SC"]
         """
         set_code_upper = set_code.upper() if set_code else ""
-        cn_str = str(collector_number).lower() if collector_number is not None else ""
 
-        # PMH3 以 p 结尾的卡片仅有英文版本
-        if set_code_upper == "PMH3" and cn_str.endswith('p'):
-            langs = ["EN"]
-
-        # PMH3 以 s 结尾的卡片有英文和简中（无日文）
-        elif set_code_upper == "PMH3" and cn_str.endswith('s'):
-            langs = ["EN", "SC"]
-
-        # MH3 有简中版本
-        elif set_code_upper == "MH3":
+        # 有简中版本的系列（回退默认）
+        sc_series = {
+            "MH3", "H2R", "M3C", "MH2", "MH1", "BIG", "PMH1", "OTP", "OTC",
+            "BRO", "BRC", "BRR", "ZNE", "LCC", "PLCI", "STX",
+        }
+        if set_code_upper in sc_series:
             langs = ["EN", "JA", "SC"]
-
-        # H2R 有简中版本
-        elif set_code_upper == "H2R":
-            langs = ["EN", "JA", "SC"]
-
-        # M3C（摩登新篇3指挥官）有简中版本
-        elif set_code_upper == "M3C":
-            langs = ["EN", "JA", "SC"]
-
-        # MH2（摩登新篇2）有简中版本
-        elif set_code_upper == "MH2":
-            langs = ["EN", "JA", "SC"]
-
-        # MH1（摩登新篇1）有简中版本
-        elif set_code_upper == "MH1":
-            langs = ["EN", "JA", "SC"]
-
-        # BIG（满载而归）有简中版本
-        elif set_code_upper == "BIG":
-            langs = ["EN", "JA", "SC"]
-
-        # PBIG（满载而归 带标赠卡）只有英文，直接返回，不参与简中动态补充
-        elif set_code_upper == "PBIG":
-            return ["EN"]
-
-        # PMH1（摩登新篇1 带标赠卡）有简中版本
-        elif set_code_upper == "PMH1":
-            langs = ["EN", "JA", "SC"]
-
-        # OTP（号外新闻）有简中版本，但 #66~80 仅有英文
-        elif set_code_upper == "OTP":
-            num = MTGCardProcessor._parse_collector_number(collector_number)
-            if num is not None and 66 <= num <= 80:
-                return ["EN"]
-            langs = ["EN", "JA", "SC"]
-
-        # OTC（光雷驿镖客指挥官）有简中版本
-        elif set_code_upper == "OTC":
-            langs = ["EN", "JA", "SC"]
-
-        # MPS（卡拉德许发明）只有英文，直接返回，不参与简中动态补充
-        elif set_code_upper == "MPS":
-            return ["EN"]
-
-        # MP2（阿芒凯祝愿）只有英文，直接返回，不参与简中动态补充
-        elif set_code_upper == "MP2":
-            return ["EN"]
-
-        # EXP（赞迪卡远探）只有英文，直接返回，不参与简中动态补充
-        elif set_code_upper == "EXP":
-            return ["EN"]
-
-        # ZNE（赞迪卡再起）：闪卡无简中，非闪卡有简中
-        elif set_code_upper == "ZNE":
-            if is_foil:
-                return ["EN", "JA"]
-            langs = ["EN", "JA", "SC"]
-
-        # BRR（兄弟之战复古框重印牌）有简中版本，但 #64z~126z 仅有英文
-        elif set_code_upper == "BRR":
-            cn_str = str(collector_number).lower() if collector_number is not None else ""
-            num = MTGCardProcessor._parse_collector_number(collector_number)
-            if cn_str.endswith('z') and num is not None and 64 <= num <= 126:
-                return ["EN"]
-            langs = ["EN", "JA", "SC"]
-
-        # BRC（兄弟之战指挥官）：有官方简中的卡才加简中，但 #39~40 无简中
-        elif set_code_upper == "BRC":
-            num = MTGCardProcessor._parse_collector_number(collector_number)
-            if num in (39, 40):
-                return ["EN", "JA"]
-            langs = ["EN", "JA", "SC"]
-
-        # BRO（兄弟之战）有简中版本
-        elif set_code_upper == "BRO":
-            langs = ["EN", "JA", "SC"]
-
-        # LCI（依夏兰迷窟）：#404 与 #410a~410f 仅有英文
-        elif set_code_upper == "LCI":
-            cn_str = str(collector_number).lower() if collector_number is not None else ""
-            if cn_str == "404" or cn_str in ("410a", "410b", "410c", "410d", "410e", "410f"):
-                return ["EN"]
-            langs = ["EN", "JA"]
-
-        # REX（侏罗纪世界）有简中；#27~45 仅有英文
-        elif set_code_upper == "REX":
-            num = MTGCardProcessor._parse_collector_number(collector_number)
-            if num is not None and 27 <= num <= 45:
-                return ["EN"]
-            langs = ["EN", "JA", "SC"]
-
-        # LCC（依夏兰迷窟指挥官）有简中；#121~124 仅有英文；#17~20 闪牌、#69~100、#125~370 无简中
-        elif set_code_upper == "LCC":
-            num = MTGCardProcessor._parse_collector_number(collector_number)
-            if num is not None and 121 <= num <= 124:
-                return ["EN"]
-            if num is not None and 17 <= num <= 20 and is_foil:
-                return ["EN", "JA"]
-            if num is not None and (69 <= num <= 100 or 125 <= num <= 370):
-                return ["EN", "JA"]
-            langs = ["EN", "JA", "SC"]
-
-        # PLCI（依夏兰迷窟 推广卡）：p 结尾仅英文，s 结尾仅英文+简中，其余有简中
-        elif set_code_upper == "PLCI":
-            cn_str = str(collector_number).lower() if collector_number is not None else ""
-            if cn_str.endswith('p'):
-                return ["EN"]
-            if cn_str.endswith('s'):
-                return ["EN", "SC"]
-            langs = ["EN", "JA", "SC"]
-
-        # PSTX（斯翠海文 推广卡）：p 结尾仅英文，s 结尾仅英文+简中
-        elif set_code_upper == "PSTX":
-            cn_str = str(collector_number).lower() if collector_number is not None else ""
-            if cn_str.endswith('p'):
-                return ["EN"]
-            if cn_str.endswith('s'):
-                return ["EN", "SC"]
-            langs = ["EN", "JA"]
-
-        # PBRO（兄弟之战 推广卡）：p 结尾仅英文，s 结尾仅英文+简中
-        elif set_code_upper == "PBRO":
-            cn_str = str(collector_number).lower() if collector_number is not None else ""
-            if cn_str.endswith('p'):
-                return ["EN"]
-            if cn_str.endswith('s'):
-                return ["EN", "SC"]
-            langs = ["EN", "JA"]
-
-        # STA（斯翠海文）#64~126 只有日文
-        elif set_code_upper == "STA":
-            num = MTGCardProcessor._parse_collector_number(collector_number)
-            if num is not None and 64 <= num <= 126:
-                return ["JA"]
-            langs = ["EN", "JA"]
-
-        # STX（斯翠海文）有简中版本，但 #377 只有英文
-        elif set_code_upper == "STX":
-            num = MTGCardProcessor._parse_collector_number(collector_number)
-            if num == 377:
-                return ["EN"]
-            langs = ["EN", "JA", "SC"]
-
-        # H1R（摩登新篇1复古框重印）只有英文（无简中、无日文）
-        elif set_code_upper == "H1R":
-            langs = ["EN"]
-
-        # 默认：英文 + 日文
         else:
+            # LCI / STA / PSTX / PBRO / 未收录系列等：英文 + 日文
             langs = ["EN", "JA"]
 
-        # 动态过滤/补充：根据 card_detail 判断该卡实际有无官方简中
+        # 回退：根据 card_detail 判断该卡实际有无官方简中
         # 官方简中判断标准：card_detail 中 zhs_language 存在且非空
-        # - 如果基础列表有 SC 但卡没有官方简中 → 移除 SC
-        # - 如果基础列表没有 SC 但卡有官方简中 → 追加 SC
         if card_detail is not None:
             zhs_lang = card_detail.get('zhs_language') if isinstance(card_detail, dict) else None
             has_official_sc = bool(zhs_lang)
@@ -2415,7 +2367,7 @@ class MTGCardProcessor:
                     logger.warning(f"LCI {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                     return False
 
-        # REX 特殊规则：#27~45 仅有闪牌（且仅有英文，见 _get_languages_base）
+        # REX 特殊规则：#27~45 仅有闪牌（且仅有英文，见 _get_explicit_languages）
         if set_code.upper() == "REX":
             num = self._parse_collector_number(collector_number)
             if num is not None and 27 <= num <= 45:
