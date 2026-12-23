@@ -1070,6 +1070,50 @@ class MTGCardProcessor:
                 # 其余编号样式名空、样式空
                 return "", "", series_name
 
+        elif set_code_upper == "ONE":
+            # ONE 系列（万界归一）
+            series_name = "万界归一"
+            if 262 <= num <= 266:
+                return "大画 基本地", "大画", series_name
+            elif 267 <= num <= 271:
+                return "非瑞文 大画 基本地", "大画", series_name
+            elif 277 <= num <= 281:
+                return "特卡", "特卡", series_name
+            elif 282 <= num <= 283:
+                return "肥包", "肥包", series_name
+            elif num == 284:
+                return "盒闪 扩画", "扩画", series_name
+            elif 285 <= num <= 324:
+                return "脓水 异画", "异画", series_name
+            elif 325 <= num <= 414:
+                if 330 <= num <= 344 or 370 <= num <= 374:
+                    return "异画", "异画", series_name
+                elif 345 <= num <= 364:
+                    return "异画 烁油 浮油", "异画浮油", series_name
+                elif 365 <= num <= 369:
+                    return "基本地 烁油 浮油", "浮油", series_name
+                elif (375 <= num <= 403) or (409 <= num <= 413):
+                    return "扩画", "扩画", series_name
+                else:
+                    return "", "", series_name
+            elif num == 415:
+                return "伊藤润二 异画", "异画", series_name
+            elif num == 416:
+                return "概念 异画", "概念异画", series_name
+            elif 417 <= num <= 479:
+                if num in (418, 429, 443, 453, 466, 472):
+                    return "完化", "完化", series_name
+                elif num == 419:
+                    return "伊藤润二 完化 异画", "完化异画", series_name
+                elif num == 420:
+                    return "脓水 完化 异画", "完化异画", series_name
+                elif num == 421:
+                    return "概念 完化 异画", "完化异画", series_name
+                else:
+                    return "完化 异画", "完化", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -1600,6 +1644,22 @@ class MTGCardProcessor:
                 return ["EN"]
             if num is not None and (69 <= num <= 100 or 125 <= num <= 370):
                 return ["EN", "JA"]
+        elif set_code_upper == "ONE":
+            # #267~271、#325~414、#418/#429/#443/#453/#466/#472：语言只有非瑞文（PH）
+            if num is not None and 267 <= num <= 271:
+                return ["PH"]
+            # #277~281 特卡、#282~283 肥包、#284 盒闪扩画：只有英文
+            if num is not None and 277 <= num <= 284:
+                return ["EN"]
+            # #345~364：只有英文（覆盖 #325~414 的非瑞文）
+            if num is not None and 345 <= num <= 364:
+                return ["EN"]
+            if num is not None and 325 <= num <= 414:
+                return ["PH"]
+            if num is not None and num in (418, 429, 443, 453, 466, 472):
+                return ["PH"]
+            # ONE 默认有简中/英文/日文
+            return ["EN", "JA", "SC"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -1740,6 +1800,14 @@ class MTGCardProcessor:
                 if num is not None and 9 <= num <= 16:
                     return True
             return False
+        if set_code_upper == "ONE" and is_foil and collector_number is not None:
+            # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if num is not None and (
+                (277 <= num <= 284) or (345 <= num <= 369)
+                or (375 <= num <= 403) or (409 <= num <= 413) or (417 <= num <= 479)
+            ):
+                return False
         if set_code_upper == "PLCI":
             return False
         if set_code_upper == "STX" and is_foil and collector_number is not None:
@@ -1789,7 +1857,7 @@ class MTGCardProcessor:
     @staticmethod
     def _lang_label(code):
         """语言代码 → 中文标签"""
-        return {"EN": "英文", "JA": "日文", "SC": "简中"}.get(code, "")
+        return {"EN": "英文", "JA": "日文", "SC": "简中", "PH": "非瑞文"}.get(code, "")
 
     def _get_foil_style_variants(self, set_code, collector_number):
         """
@@ -1889,8 +1957,8 @@ class MTGCardProcessor:
             # 区分美印日印闪：每种语言两个槽位
             slot_base = 1000
             for lang_idx, lang in enumerate(languages):
-                # 每语言占 2 个槽位，EN=1001/1002, JA=1003/1004, SC=1005/1006
-                en_offset = {"EN": 0, "JA": 2, "SC": 4}.get(lang, 0)
+                # 每语言占 2 个槽位，EN=1001/1002, JA=1003/1004, SC=1005/1006, PH=1007/1008
+                en_offset = {"EN": 0, "JA": 2, "SC": 4, "PH": 6}.get(lang, 0)
                 # 美印
                 configs.append({
                     "slot": slot_base + en_offset + 1,
@@ -1905,9 +1973,9 @@ class MTGCardProcessor:
                 })
         else:
             # 不区分（平卡 / PMH3 闪卡）：每种语言一个槽位
-            # 槽位按语言固定：英文1001、日文1002、简中1003，缺失语言跳过
+            # 槽位按语言固定：英文1001、日文1002、简中1003、非瑞文1004，缺失语言跳过
             slot_base = 1000
-            lang_offsets = {"EN": 1, "JA": 2, "SC": 3}
+            lang_offsets = {"EN": 1, "JA": 2, "SC": 3, "PH": 4}
             for lang in languages:
                 configs.append({
                     "slot": slot_base + lang_offsets.get(lang, len(configs) + 1),
@@ -2401,6 +2469,17 @@ class MTGCardProcessor:
                     suffix = '_Fonly'
                 elif suffix == '_NFonly':
                     logger.warning(f"LCC {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # ONE 特殊规则：#282~284、#345~369、#417~479 仅有闪牌
+        if set_code.upper() == "ONE":
+            num = self._parse_collector_number(collector_number)
+            if num is not None and (282 <= num <= 284 or 345 <= num <= 369 or 417 <= num <= 479):
+                if suffix == '_re':
+                    logger.info(f"ONE {num} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"ONE {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                     return False
 
         # PLCI 特殊规则：s 结尾（现开纪念）仅有闪牌
