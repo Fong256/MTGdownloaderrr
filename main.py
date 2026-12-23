@@ -883,7 +883,7 @@ class MTGCardProcessor:
             }
             if 287 <= num <= 291:
                 return "大画 基本地", "大画", series_name
-            elif 292 <= num <= 351:
+            elif 292 <= num <= 352:
                 return "异画", "异画", series_name
             elif 353 <= num <= 392:
                 return "扩画", "扩画", series_name
@@ -1585,14 +1585,16 @@ class MTGCardProcessor:
             # #404、#410a~410f 仅有英文
             if cn_str == "404" or cn_str in ("410a", "410b", "410c", "410d", "410e", "410f"):
                 return ["EN"]
-            # #292~352 有简中/英文/日文（Scryfall 部分编号缺记录，显式保留三语）
-            if num is not None and 292 <= num <= 352:
-                return ["EN", "JA", "SC"]
+            # LCI 默认有简中/英文/日文（#292~352、#353~392 同为三语）
+            return ["EN", "JA", "SC"]
         elif set_code_upper == "REX" and num is not None and 27 <= num <= 45:
             return ["EN"]
         elif set_code_upper == "LCC":
-            # #17~20 有简中/英文/日文（平卡、闪卡相同）
-            if num is not None and 17 <= num <= 20:
+            # #1~8：非闪 简中/英文/日文；闪卡 英文/日文
+            if num is not None and 1 <= num <= 8:
+                return ["EN", "JA"] if is_foil else ["EN", "JA", "SC"]
+            # #9~16、#17~20、#21~68：有简中/英文/日文
+            if num is not None and (9 <= num <= 16 or 17 <= num <= 20 or 21 <= num <= 68):
                 return ["EN", "JA", "SC"]
             if num is not None and 121 <= num <= 124:
                 return ["EN"]
@@ -1732,6 +1734,11 @@ class MTGCardProcessor:
         if set_code_upper == "REX":
             return False
         if set_code_upper == "LCC":
+            # LCC 默认不区分美印日印；#9~16 闪卡例外：区分
+            if is_foil and collector_number is not None:
+                num = MTGCardProcessor._parse_collector_number(collector_number)
+                if num is not None and 9 <= num <= 16:
+                    return True
             return False
         if set_code_upper == "PLCI":
             return False
