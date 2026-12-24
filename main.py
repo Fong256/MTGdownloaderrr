@@ -1176,6 +1176,14 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "SPE":
+            # SPE 系列（漫威蜘蛛侠）
+            series_name = "漫威蜘蛛侠"
+            if 21 <= num <= 26:
+                return "连画 场景 异画", "场景异画", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -1735,6 +1743,9 @@ class MTGCardProcessor:
             if num is not None and (232 <= num <= 243 or 285 <= num <= 286):
                 return ["EN"]
             return ["EN", "JA"]
+        elif set_code_upper == "SPE":
+            # SPE 默认只有英文
+            return ["EN"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -1895,6 +1906,8 @@ class MTGCardProcessor:
             num = MTGCardProcessor._parse_collector_number(collector_number)
             if num is not None and 232 <= num <= 286:
                 return False
+        if set_code_upper == "SPE":
+            return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
             num = MTGCardProcessor._parse_collector_number(collector_number)
