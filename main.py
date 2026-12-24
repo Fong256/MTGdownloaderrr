@@ -1184,6 +1184,19 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "PSPM":
+            # PSPM 系列（漫威蜘蛛侠 推广卡）
+            series_name = "漫威蜘蛛侠"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('s'):
+                # 现开纪念：仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "现开 纪念", "纪念", series_name
+                else:
+                    return "", "", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -1746,6 +1759,9 @@ class MTGCardProcessor:
         elif set_code_upper == "SPE":
             # SPE 默认只有英文
             return ["EN"]
+        elif set_code_upper == "PSPM":
+            # PSPM 默认只有英文
+            return ["EN"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -1907,6 +1923,8 @@ class MTGCardProcessor:
             if num is not None and 232 <= num <= 286:
                 return False
         if set_code_upper == "SPE":
+            return False
+        if set_code_upper == "PSPM":
             return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
@@ -2643,6 +2661,17 @@ class MTGCardProcessor:
                     suffix = '_Fonly'
                 elif suffix == '_NFonly':
                     logger.warning(f"PONE {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # PSPM 特殊规则：s 结尾（现开纪念）仅有闪牌
+        if set_code.upper() == "PSPM":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('s'):
+                if suffix == '_re':
+                    logger.info(f"PSPM {collector_number} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"PSPM {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                     return False
 
         # BRO 特殊规则：#378 / #379 仅有闪牌
