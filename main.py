@@ -1695,8 +1695,8 @@ class MTGCardProcessor:
             # ONE 默认有简中/英文/日文
             return ["EN", "JA", "SC"]
         elif set_code_upper == "ONC":
-            # #31~58 有简中/英文/日文；其余默认只有英文/日文
-            if num is not None and 31 <= num <= 58:
+            # #1~4、#31~58 有简中/英文/日文；其余默认只有英文/日文
+            if num is not None and (1 <= num <= 4 or 31 <= num <= 58):
                 return ["EN", "JA", "SC"]
             return ["EN", "JA"]
         elif set_code_upper == "PLCI":
@@ -1848,6 +1848,11 @@ class MTGCardProcessor:
                     return True
             return False
         if set_code_upper == "ONC":
+            # ONC 默认不区分美印日印；#1~4 闪卡例外：区分
+            if is_foil and collector_number is not None:
+                num = MTGCardProcessor._parse_collector_number(collector_number)
+                if num is not None and 1 <= num <= 4:
+                    return True
             return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
