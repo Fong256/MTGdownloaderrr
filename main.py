@@ -1188,7 +1188,13 @@ class MTGCardProcessor:
             # PSPM 系列（漫威蜘蛛侠 推广卡）
             series_name = "漫威蜘蛛侠"
             cn_str = str(collector_number).lower() if collector_number is not None else ""
-            if cn_str.endswith('s'):
+            if cn_str == "14s":
+                # 异画 现开纪念：仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "异画 现开 纪念", "异画纪念", series_name
+                else:
+                    return "", "", series_name
+            elif cn_str.endswith('s'):
                 # 现开纪念：仅有闪牌（在 process_card 中强制过滤）
                 if is_foil:
                     return "现开 纪念", "纪念", series_name
