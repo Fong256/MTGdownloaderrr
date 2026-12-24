@@ -1148,6 +1148,34 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "SPM":
+            # SPM 系列（漫威蜘蛛侠）
+            series_name = "漫威蜘蛛侠"
+            if 189 <= num <= 193:
+                return "基本地 大画", "大画", series_name
+            elif 199 <= num <= 207:
+                return "连画 场景 异画", "场景异画", series_name
+            elif 208 <= num <= 217:
+                return "蛛丝 异画", "蛛丝异画", series_name
+            elif 218 <= num <= 231:
+                return "异画", "异画", series_name
+            elif 232 <= num <= 234:
+                return "漫画 异画", "漫画", series_name
+            elif 235 <= num <= 241:
+                return "变装 异画", "变装", series_name
+            elif num == 242:
+                return "宝石 异画", "宝石异画", series_name
+            elif num == 243:
+                return "手套 异画", "手套异画", series_name
+            elif 244 <= num <= 283:
+                return "扩画", "扩画", series_name
+            elif num == 284:
+                return "盒闪 扩画", "扩画盒", series_name
+            elif 285 <= num <= 286:
+                return "肥包", "肥包", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -1702,6 +1730,11 @@ class MTGCardProcessor:
             if num is not None and (1 <= num <= 4 or 21 <= num <= 28 or 31 <= num <= 58):
                 return ["EN", "JA", "SC"]
             return ["EN", "JA"]
+        elif set_code_upper == "SPM":
+            # #232~243、#285~286 只有英文；其余默认只有英文/日文
+            if num is not None and (232 <= num <= 243 or 285 <= num <= 286):
+                return ["EN"]
+            return ["EN", "JA"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -1857,6 +1890,11 @@ class MTGCardProcessor:
                 if num is not None and (1 <= num <= 4 or 21 <= num <= 28):
                     return True
             return False
+        if set_code_upper == "SPM" and is_foil and collector_number is not None:
+            # #232~286 闪卡不区分美印日印；其余默认区分
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if num is not None and 232 <= num <= 286:
+                return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
             num = MTGCardProcessor._parse_collector_number(collector_number)
