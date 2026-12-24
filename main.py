@@ -1203,6 +1203,25 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "PMH2":
+            # PMH2 系列（摩登新篇2 推广卡）
+            series_name = "摩登新篇2"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('p'):
+                # 带标赠卡：平卡「标平」，闪卡「标」
+                if is_foil:
+                    return "带标 赠卡", "标", series_name
+                else:
+                    return "带标 赠卡", "标平", series_name
+            elif cn_str.endswith('s'):
+                # 现开纪念：仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "现开 纪念", "纪念", series_name
+                else:
+                    return "", "", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -1768,6 +1787,9 @@ class MTGCardProcessor:
         elif set_code_upper == "PSPM":
             # PSPM 默认只有英文
             return ["EN"]
+        elif set_code_upper == "PMH2":
+            # PMH2 默认只有简中+英文（p/s 结尾相同）
+            return ["EN", "SC"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -1931,6 +1953,8 @@ class MTGCardProcessor:
         if set_code_upper == "SPE":
             return False
         if set_code_upper == "PSPM":
+            return False
+        if set_code_upper == "PMH2":
             return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
@@ -2678,6 +2702,17 @@ class MTGCardProcessor:
                     suffix = '_Fonly'
                 elif suffix == '_NFonly':
                     logger.warning(f"PSPM {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # PMH2 特殊规则：s 结尾（现开纪念）仅有闪牌
+        if set_code.upper() == "PMH2":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('s'):
+                if suffix == '_re':
+                    logger.info(f"PMH2 {collector_number} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"PMH2 {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                     return False
 
         # BRO 特殊规则：#378 / #379 仅有闪牌
