@@ -952,6 +952,26 @@ class MTGCardProcessor:
                 # 其余编号样式名空、样式空
                 return "", "", series_name
 
+        elif set_code_upper == "PONE":
+            # PONE 系列（万界归一 推广卡）
+            series_name = "万界归一"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('p'):
+                # 带标赠卡：平卡「标平」，闪卡「标」；仅有英文
+                if is_foil:
+                    return "带标 赠卡", "标", series_name
+                else:
+                    return "带标 赠卡", "标平", series_name
+            elif cn_str.endswith('s'):
+                # 现开纪念：仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "现开 纪念", "纪念", series_name
+                else:
+                    return "", "", series_name
+            else:
+                # 其余编号样式名空、样式空
+                return "", "", series_name
+
         elif set_code_upper == "M3C":
             # M3C 系列（摩登新篇3指挥官）
             series_name = "摩登新篇3指挥官"
@@ -1694,6 +1714,12 @@ class MTGCardProcessor:
                 return ["EN"]
             if cn_str.endswith('s'):
                 return ["EN", "SC"]
+        elif set_code_upper == "PONE":
+            # p 结尾：仅有英文；s 结尾：英文+简中
+            if cn_str.endswith('p'):
+                return ["EN"]
+            if cn_str.endswith('s'):
+                return ["EN", "SC"]
         elif set_code_upper == "STA" and num is not None and 64 <= num <= 126:
             return ["JA"]
         elif set_code_upper == "STX" and num == 377:
@@ -1807,6 +1833,8 @@ class MTGCardProcessor:
         if set_code_upper == "PBRO":
             return False
         if set_code_upper == "PSTX":
+            return False
+        if set_code_upper == "PONE":
             return False
         if set_code_upper == "KTK":
             return False
@@ -2545,6 +2573,17 @@ class MTGCardProcessor:
                     suffix = '_Fonly'
                 elif suffix == '_NFonly':
                     logger.warning(f"PBRO {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # PONE 特殊规则：s 结尾（现开纪念）仅有闪牌
+        if set_code.upper() == "PONE":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('s'):
+                if suffix == '_re':
+                    logger.info(f"PONE {collector_number} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"PONE {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                     return False
 
         # BRO 特殊规则：#378 / #379 仅有闪牌
