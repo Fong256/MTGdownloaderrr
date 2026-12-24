@@ -1114,6 +1114,20 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "ONC":
+            # ONC 系列（万界归一指挥官）
+            series_name = "万界归一指挥官"
+            if 29 <= num <= 30:
+                # 仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "厚卡 蚀刻", "厚卡", series_name
+                else:
+                    return "", "", series_name
+            elif 31 <= num <= 58:
+                return "扩画", "扩画", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -1660,6 +1674,11 @@ class MTGCardProcessor:
                 return ["PH"]
             # ONE 默认有简中/英文/日文
             return ["EN", "JA", "SC"]
+        elif set_code_upper == "ONC":
+            # #31~58 有简中/英文/日文；其余默认只有英文/日文
+            if num is not None and 31 <= num <= 58:
+                return ["EN", "JA", "SC"]
+            return ["EN", "JA"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -1799,6 +1818,8 @@ class MTGCardProcessor:
                 num = MTGCardProcessor._parse_collector_number(collector_number)
                 if num is not None and 9 <= num <= 16:
                     return True
+            return False
+        if set_code_upper == "ONC":
             return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
@@ -2480,6 +2501,17 @@ class MTGCardProcessor:
                     suffix = '_Fonly'
                 elif suffix == '_NFonly':
                     logger.warning(f"ONE {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # ONC 特殊规则：#29~30 仅有闪牌
+        if set_code.upper() == "ONC":
+            num = self._parse_collector_number(collector_number)
+            if num in (29, 30):
+                if suffix == '_re':
+                    logger.info(f"ONC {num} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"ONC {num} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                     return False
 
         # PLCI 特殊规则：s 结尾（现开纪念）仅有闪牌
