@@ -1222,6 +1222,25 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "RVR":
+            # RVR 系列（拉尼卡重制）
+            series_name = "拉尼卡重制"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('z') and num is not None and 302 <= num <= 415:
+                # 编号 老框：仅有英文、仅有闪牌（process_card 强制 _Fonly）
+                if is_foil:
+                    return "编号 老框", "编号老框", series_name
+                else:
+                    return "", "", series_name
+            elif 292 <= num <= 301:
+                return "异画", "异画", series_name
+            elif 416 <= num <= 445:
+                return "二次元 异画", "异画", series_name
+            elif 302 <= num <= 467:
+                return "老框", "老框", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -1790,6 +1809,11 @@ class MTGCardProcessor:
         elif set_code_upper == "PMH2":
             # PMH2 默认只有简中+英文（p/s 结尾相同）
             return ["EN", "SC"]
+        elif set_code_upper == "RVR":
+            # #302z~415z 只有英文；其余默认简中/英文/日文
+            if cn_str.endswith('z') and num is not None and 302 <= num <= 415:
+                return ["EN"]
+            return ["EN", "JA", "SC"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -1955,6 +1979,8 @@ class MTGCardProcessor:
         if set_code_upper == "PSPM":
             return False
         if set_code_upper == "PMH2":
+            return False
+        if set_code_upper == "RVR":
             return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
@@ -2713,6 +2739,18 @@ class MTGCardProcessor:
                     suffix = '_Fonly'
                 elif suffix == '_NFonly':
                     logger.warning(f"PMH2 {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # RVR 特殊规则：#302z~415z 仅有闪牌
+        if set_code.upper() == "RVR":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            num = self._parse_collector_number(collector_number)
+            if cn_str.endswith('z') and num is not None and 302 <= num <= 415:
+                if suffix == '_re':
+                    logger.info(f"RVR {collector_number} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"RVR {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                     return False
 
         # BRO 特殊规则：#378 / #379 仅有闪牌
