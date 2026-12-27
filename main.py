@@ -1267,6 +1267,25 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "PTDM":
+            # PTDM 系列（鞑契 龙岚录 推广卡）
+            series_name = "鞑契 龙岚录"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('p'):
+                # 带标赠卡：平卡「标平」，闪卡「标」；仅有英文
+                if is_foil:
+                    return "带标 赠卡", "标", series_name
+                else:
+                    return "带标 赠卡", "标平", series_name
+            elif cn_str.endswith('s'):
+                # 现开纪念：仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "现开 纪念", "纪念", series_name
+                else:
+                    return "", "", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -1845,6 +1864,9 @@ class MTGCardProcessor:
             if num is not None and (409 <= num <= 419 or num in (425, 426)):
                 return ["EN"]
             return ["EN", "JA"]
+        elif set_code_upper == "PTDM":
+            # PTDM 默认只有英文
+            return ["EN"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -2018,6 +2040,8 @@ class MTGCardProcessor:
             num = MTGCardProcessor._parse_collector_number(collector_number)
             if num is not None and ((287 <= num <= 291) or (399 <= num <= 426)):
                 return False
+        if set_code_upper == "PTDM":
+            return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
             num = MTGCardProcessor._parse_collector_number(collector_number)
@@ -2787,6 +2811,17 @@ class MTGCardProcessor:
                     suffix = '_Fonly'
                 elif suffix == '_NFonly':
                     logger.warning(f"RVR {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # PTDM 特殊规则：s 结尾（现开纪念）仅有闪牌
+        if set_code.upper() == "PTDM":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('s'):
+                if suffix == '_re':
+                    logger.info(f"PTDM {collector_number} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"PTDM {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                     return False
 
         # BRO 特殊规则：#378 / #379 仅有闪牌
