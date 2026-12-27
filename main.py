@@ -1286,6 +1286,14 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "TDC":
+            # TDC 系列（鞑契 龙岚录指挥官）
+            series_name = "鞑契 龙岚录指挥官"
+            if 51 <= num <= 90:
+                return "扩画", "扩画", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -1867,6 +1875,9 @@ class MTGCardProcessor:
         elif set_code_upper == "PTDM":
             # PTDM 默认只有英文
             return ["EN"]
+        elif set_code_upper == "TDC":
+            # TDC 默认只有英文/日文
+            return ["EN", "JA"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -2041,6 +2052,8 @@ class MTGCardProcessor:
             if num is not None and ((287 <= num <= 291) or (399 <= num <= 426)):
                 return False
         if set_code_upper == "PTDM":
+            return False
+        if set_code_upper == "TDC":
             return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
