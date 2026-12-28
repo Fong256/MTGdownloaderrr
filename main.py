@@ -270,7 +270,7 @@ class MTGCardProcessor:
         :param split_batches: 是否拆分（千牛模式下按 batch_size 个商品序号打包到一个文件夹）
         :param batch_size: 拆分时每个文件夹包含的商品序号数量，默认 35
         :param process_all_numbers: 是否处理所有编号（不按罕贵度过滤）
-        :param compress_images: 是否压缩图片（每通道 6bit 量化 + PNG 优化，体积约减半，清晰度变化小）
+        :param compress_images: 是否压缩图片（转为 800×800 JPG，质量 80，约 100KB/张，清晰度几乎不变）
         """
         self.set_code = set_code.upper()
         self.rarities = rarities
@@ -1575,20 +1575,18 @@ class MTGCardProcessor:
             # 确保输出目录存在
             os.makedirs(self.set_output_dir, exist_ok=True)
             
-            # 保存为PNG格式
-            filepath = os.path.join(self.set_output_dir, f"{filename}.png")
             if self.compress_images:
-                # 图片压缩：转 RGB 后每通道量化为 6 bit（64 级，保留 0/255 白底），
-                # 再以 PNG optimize + 最高压缩级别保存；体积约为原图一半，清晰度变化很小
+                # 图片压缩：转为 800x800 JPG（质量 80），体积约 100KB/张，清晰度几乎不变
+                filepath = os.path.join(self.set_output_dir, f"{filename}.jpg")
                 if image.mode == 'RGBA':
                     rgb_image = Image.new('RGB', image.size, (255, 255, 255))
                     rgb_image.paste(image, mask=image.split()[-1])
                 else:
                     rgb_image = image.convert('RGB')
-                lut = [min(255, ((v + 2) // 4) * 4) for v in range(256)]
-                compressed = rgb_image.point(lut * 3)
-                compressed.save(filepath, 'PNG', optimize=True, compress_level=9)
+                rgb_image.save(filepath, 'JPEG', quality=80, optimize=True)
             else:
+                # 保存为PNG格式
+                filepath = os.path.join(self.set_output_dir, f"{filename}.png")
                 image.save(filepath, 'PNG')
             logger.debug(f"保存图片: {filepath}")
             return True
@@ -1846,11 +1844,12 @@ class MTGCardProcessor:
                 logger.warning("未找到详情图固定图片 详情图_01.jpg，跳过复制")
 
             # 销售属性图：每个 SKU 一张，命名为 销售属性图_序号_颜色分类
+            img_ext = ".jpg" if self.compress_images else ".png"
             for idx, sku in enumerate(info["skus"], 1):
                 image_name = sku.get("image", "")
-                src = os.path.join(self.set_output_dir, f"{image_name}.png") if image_name else ""
+                src = os.path.join(self.set_output_dir, f"{image_name}{img_ext}") if image_name else ""
                 if src and os.path.exists(src):
-                    target = f"销售属性图_{idx:02d}_{self.clean_filename(sku['color'])}.png"
+                    target = f"销售属性图_{idx:02d}_{self.clean_filename(sku['color'])}{img_ext}"
                     shutil.copy2(src, os.path.join(base_dir, "销售属性图", target))
                 else:
                     logger.warning(f"{product_no} 第 {idx} 个SKU缺少卡图（{image_name or '无图片名'}），跳过复制")
@@ -1858,9 +1857,9 @@ class MTGCardProcessor:
             # 主图：第一个 SKU 使用的图片
             if info["skus"]:
                 first_image = info["skus"][0].get("image", "")
-                src = os.path.join(self.set_output_dir, f"{first_image}.png") if first_image else ""
+                src = os.path.join(self.set_output_dir, f"{first_image}{img_ext}") if first_image else ""
                 if src and os.path.exists(src):
-                    shutil.copy2(src, os.path.join(base_dir, "主图", "主图_01.png"))
+                    shutil.copy2(src, os.path.join(base_dir, "主图", f"主图_01{img_ext}"))
                 else:
                     logger.warning(f"{product_no} 主图缺失（{first_image or '无图片名'}），跳过复制")
 
@@ -3663,7 +3662,7 @@ class MTGCardProcessorGUI:
         compress_box = tk.Frame(body, bg=c["card"])
         compress_box.grid(row=7, column=0, columnspan=3, sticky="w", pady=(2, 2))
         self.compress_images_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(compress_box, text="压缩图片（体积约减半，清晰度变化不大）", variable=self.compress_images_var,
+        ttk.Checkbutton(compress_box, text="压缩图片（转 JPG，约 100KB/张，清晰度几乎不变）", variable=self.compress_images_var,
                         style="Card.TCheckbutton").pack(side=tk.LEFT)
 
     def _build_status_section(self):
