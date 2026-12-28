@@ -1294,6 +1294,28 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "CMM":
+            # CMM 系列（指挥官大师）
+            series_name = "指挥官大师"
+            if 437 <= num <= 451:
+                return "基本地 老框", "老框", series_name
+            elif 452 <= num <= 621:
+                return "蚀刻", "蚀刻", series_name
+            elif 622 <= num <= 667:
+                return "异画", "异画", series_name
+            elif 668 <= num <= 703:
+                return "档案 异画", "异画", series_name
+            elif 744 <= num <= 778:
+                return "扩画", "扩画", series_name
+            elif 779 <= num <= 782:
+                return "蚀刻 厚卡", "厚卡蚀刻", series_name
+            elif 1057 <= num <= 1066:
+                return "异画 质感", "异画质感", series_name
+            elif num == 1067:
+                return "赠卡 异画", "异画", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -1878,6 +1900,11 @@ class MTGCardProcessor:
         elif set_code_upper == "TDC":
             # TDC 默认只有英文/日文
             return ["EN", "JA"]
+        elif set_code_upper == "CMM":
+            # #704~743、#779~782、#800~1056 只有英文/日文；其余默认简中/英文/日文
+            if num is not None and ((704 <= num <= 743) or (779 <= num <= 782) or (800 <= num <= 1056)):
+                return ["EN", "JA"]
+            return ["EN", "JA", "SC"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -2055,6 +2082,11 @@ class MTGCardProcessor:
             return False
         if set_code_upper == "TDC":
             return False
+        if set_code_upper == "CMM" and is_foil and collector_number is not None:
+            # #452~621、#704~782、#800~1067 闪卡不区分美印日印；其余默认区分
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if num is not None and ((452 <= num <= 621) or (704 <= num <= 782) or (800 <= num <= 1067)):
+                return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
             num = MTGCardProcessor._parse_collector_number(collector_number)
