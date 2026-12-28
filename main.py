@@ -254,7 +254,7 @@ def parse_extra_numbers_input(raw_text, set_codes):
 
 
 class MTGCardProcessor:
-    def __init__(self, set_code, rarities, watermark_path, output_dir, languages=None, excel_only=False, card_number_range=None, extra_numbers=None, mode="tianyin", split_batches=False, batch_size=35, process_all_numbers=False):
+    def __init__(self, set_code, rarities, watermark_path, output_dir, languages=None, excel_only=False, card_number_range=None, extra_numbers=None, mode="tianyin", split_batches=False, batch_size=35, process_all_numbers=False, compress_images=False):
         """
         初始化处理器
         :param set_code: 系列代号
@@ -270,6 +270,7 @@ class MTGCardProcessor:
         :param split_batches: 是否拆分（千牛模式下按 batch_size 个商品序号打包到一个文件夹）
         :param batch_size: 拆分时每个文件夹包含的商品序号数量，默认 35
         :param process_all_numbers: 是否处理所有编号（不按罕贵度过滤）
+        :param compress_images: 是否压缩图片（每通道 6bit 量化 + PNG 优化，体积约减半，清晰度变化小）
         """
         self.set_code = set_code.upper()
         self.rarities = rarities
@@ -284,6 +285,7 @@ class MTGCardProcessor:
         self.split_batches = split_batches
         self.batch_size = batch_size if isinstance(batch_size, int) and batch_size > 0 else self.DEFAULT_BATCH_SIZE
         self.process_all_numbers = process_all_numbers
+        self.compress_images = bool(compress_images)
         self.excel_data = []  # 存储Excel数据
         self.session = self._create_session()
         self.watermark = self._load_watermark()
@@ -1575,7 +1577,19 @@ class MTGCardProcessor:
             
             # 保存为PNG格式
             filepath = os.path.join(self.set_output_dir, f"{filename}.png")
-            image.save(filepath, 'PNG')
+            if self.compress_images:
+                # 图片压缩：转 RGB 后每通道量化为 6 bit（64 级，保留 0/255 白底），
+                # 再以 PNG optimize + 最高压缩级别保存；体积约为原图一半，清晰度变化很小
+                if image.mode == 'RGBA':
+                    rgb_image = Image.new('RGB', image.size, (255, 255, 255))
+                    rgb_image.paste(image, mask=image.split()[-1])
+                else:
+                    rgb_image = image.convert('RGB')
+                lut = [min(255, ((v + 2) // 4) * 4) for v in range(256)]
+                compressed = rgb_image.point(lut * 3)
+                compressed.save(filepath, 'PNG', optimize=True, compress_level=9)
+            else:
+                image.save(filepath, 'PNG')
             logger.debug(f"保存图片: {filepath}")
             return True
         except Exception as e:
@@ -3645,6 +3659,13 @@ class MTGCardProcessorGUI:
                   style="Card.TEntry").pack(side=tk.LEFT, padx=6)
         tk.Label(split_box, text="个商品序号一个文件夹", bg=c["card"], fg=c["text"], font=(fam, 10)).pack(side=tk.LEFT)
 
+        # 图片压缩（体积约减半，清晰度变化小）
+        compress_box = tk.Frame(body, bg=c["card"])
+        compress_box.grid(row=7, column=0, columnspan=3, sticky="w", pady=(2, 2))
+        self.compress_images_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(compress_box, text="压缩图片（体积约减半，清晰度变化不大）", variable=self.compress_images_var,
+                        style="Card.TCheckbutton").pack(side=tk.LEFT)
+
     def _build_status_section(self):
         c = self.COLORS
         body = self._make_card(self.main_frame, "处理状态", expand=True)
@@ -3777,6 +3798,8 @@ class MTGCardProcessorGUI:
         
         # 获取仅生成Excel模式
         excel_only = self.excel_only_var.get()
+        # 获取图片压缩选项
+        compress_images = self.compress_images_var.get()
         
         # 获取输出模式
         mode = self.mode_var.get()
@@ -3800,6 +3823,7 @@ class MTGCardProcessorGUI:
         logger.info(f"水印图片路径: {watermark_path}")
         logger.info(f"输出目录: {output_dir}")
         logger.info(f"仅生成Excel: {excel_only}")
+        logger.info(f"压缩图片: {compress_images}")
         logger.info(f"输出模式: {'千牛模式' if mode == 'qianniu' else '天音模式'}")
         logger.info(f"拆分: {split_batches}（每 {batch_size} 个商品序号一个文件夹）")
         
@@ -3853,7 +3877,8 @@ class MTGCardProcessorGUI:
                     mode=mode,
                     split_batches=split_batches,
                     batch_size=batch_size,
-                    process_all_numbers=process_all_numbers
+                    process_all_numbers=process_all_numbers,
+                    compress_images=compress_images
                 )
                 
                 # 执行处理
