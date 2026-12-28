@@ -36,6 +36,16 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# 语言 / SKU 槽位输出顺序：简中 → 英文 → 日文 → 非瑞文（缺失语言自动跳过）
+LANGUAGE_ORDER = ("SC", "EN", "JA", "PH")
+
+
+def _order_languages(langs):
+    """按 简中、英文、日文、非瑞文 的顺序排列语言列表（缺失语言自动跳过）"""
+    order = {code: idx for idx, code in enumerate(LANGUAGE_ORDER)}
+    return sorted(langs or [], key=lambda code: order.get(code, len(LANGUAGE_ORDER)))
+
+
 # Scryfall 语言印刷缓存：{(系列代号, 语言): set(卡片编号) 或 None(未知)}
 # 语言使用 Scryfall 代码：ja=日文、zhs=简中
 _SCRYFALL_LANG_SET_CACHE = {}
@@ -2083,10 +2093,11 @@ class MTGCardProcessor:
         2. 默认按 Scryfall 数据判断该编号实际存在的语言印刷：
            英文（基准）+ 日文（lang:ja 列表包含该编号）+ 简中（lang:zhs 列表包含该编号）
         3. Scryfall 查询失败/系列未收录时回退到系列默认规则（_get_languages_base + zhs_language）
+        4. 最终输出顺序统一为：简中 → 英文 → 日文（缺失语言自动跳过）
         """
         explicit = MTGCardProcessor._get_explicit_languages(set_code, collector_number, is_foil)
         if explicit is not None:
-            return explicit
+            return _order_languages(explicit)
 
         base = MTGCardProcessor._get_languages_base(set_code, collector_number, card_detail, is_foil)
         cn_str = str(collector_number).lower() if collector_number is not None else ""
@@ -2116,7 +2127,7 @@ class MTGCardProcessor:
         if include_sc:
             langs.append("SC")
 
-        return langs
+        return _order_languages(langs)
 
     @staticmethod
     def _get_languages_base(set_code, collector_number, card_detail=None, is_foil=None):
