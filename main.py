@@ -126,6 +126,133 @@ def _scryfall_japanese_numbers(set_code):
     """兼容旧调用：获取某系列所有日文印刷的卡片编号"""
     return _scryfall_language_numbers(set_code, "ja")
 
+
+def _parse_extra_endpoint(token, set_codes_upper):
+    """
+    解析额外编号端点，返回 (系列代号或 None, 数字, 后缀小写) 或 None
+    支持：纯数字/带后缀（50、381Z）、SET_NUM（MH3_67）、前缀编号（CMM1，优先匹配当前系列代号）
+    """
+    ep = str(token).strip().upper()
+    if not ep:
+        return None
+    # 纯数字（可带字母后缀，如 50 / 381Z）
+    m = re.fullmatch(r"(\d+)([A-Z]*)", ep)
+    if m:
+        return None, int(m.group(1)), m.group(2).lower()
+    # 下划线格式：SET_NUM
+    if "_" in ep:
+        sc, num_tok = ep.split("_", 1)
+        m = re.fullmatch(r"(\d+)([A-Z]*)", num_tok)
+        if sc and m:
+            return sc, int(m.group(1)), m.group(2).lower()
+        return None
+    # 无下划线前缀格式：优先匹配当前系列代号（按长度降序，兼容 MH3 这类带数字的代号）
+    for sc in sorted(set_codes_upper or [], key=len, reverse=True):
+        if ep.startswith(sc) and len(ep) > len(sc):
+            m = re.fullmatch(r"(\d+)([A-Z]*)", ep[len(sc):])
+            if m:
+                return sc, int(m.group(1)), m.group(2).lower()
+    # 兜底：纯字母前缀 + 数字（如 CMM1）
+    m = re.fullmatch(r"([A-Z]+)(\d+)([A-Z]*)", ep)
+    if m:
+        return m.group(1), int(m.group(2)), m.group(3).lower()
+    return None
+
+
+def parse_extra_numbers_input(raw_text, set_codes):
+    """
+    解析「额外编号」输入，返回 {系列代号(UPPER): set(编号字符串/int)}
+    支持写法：
+    - 精确格式：MH3_67 / MH2_492 / MH3_381Z
+    - 纯编号：50（自动归属当前所有系列）
+    - 前缀编号：CMM5（前缀匹配当前系列代号时归属该系列）
+    - 范围：CMM1~CMM60（= CMM1, CMM2, ... CMM60 共 60 个）；CMM_1~CMM_60 亦可；
+            纯数字范围 1~60 归属当前所有系列；~ 两侧可有空格
+    """
+    extra_numbers = {}
+    if not raw_text or not raw_text.strip():
+        return extra_numbers
+    set_codes_upper = [str(sc).upper() for sc in (set_codes or []) if sc]
+
+    # 允许 ~ 两侧有空格
+    normalized = re.sub(r"\s*[~～]\s*", "~", raw_text.strip())
+    tokens = [t.strip() for t in re.split(r"[\s,;，；、]+", normalized) if t.strip()]
+
+    def add_to_set(sc, values):
+        extra_numbers.setdefault(str(sc).upper(), set()).update(values)
+
+    for raw_tok in tokens:
+        tok = raw_tok.upper()
+        if "~" in tok:
+            parts = tok.split("~")
+            if len(parts) != 2:
+                logger.warning(f"额外编号范围格式无效，已跳过: {raw_tok}")
+                continue
+            start = _parse_extra_endpoint(parts[0], set_codes_upper)
+            end = _parse_extra_endpoint(parts[1], set_codes_upper)
+            if start is None or end is None:
+                logger.warning(f"额外编号范围格式无效，已跳过: {raw_tok}")
+                continue
+            sc1, n1, suf1 = start
+            sc2, n2, suf2 = end
+            if sc1 and sc2 and sc1 != sc2:
+                logger.warning(f"额外编号范围两端系列代号不一致，已跳过: {raw_tok}")
+                continue
+            if suf1 != suf2:
+                logger.warning(f"额外编号范围两端后缀不一致，已跳过: {raw_tok}")
+                continue
+            if n1 > n2:
+                logger.warning(f"额外编号范围起始大于结束，已跳过: {raw_tok}")
+                continue
+            if n2 - n1 > 100000:
+                logger.warning(f"额外编号范围过大，已跳过: {raw_tok}")
+                continue
+            sc = sc1 or sc2
+            targets = [sc] if sc else set_codes_upper
+            suffix = suf1
+            values = set()
+            for n in range(n1, n2 + 1):
+                if suffix:
+                    # 带后缀范围只匹配带后缀编号（避免误匹配同数字的无后缀卡）
+                    values.add(f"{n}{suffix}")
+                else:
+                    values.add(str(n))
+                    values.add(n)
+            for target in targets:
+                add_to_set(target, values)
+            continue
+
+        parsed = _parse_extra_endpoint(tok, set_codes_upper)
+        if parsed is not None:
+            sc, num, suffix = parsed
+            values = {str(num), num}
+            if suffix:
+                values.add(f"{num}{suffix}")
+            if sc:
+                add_to_set(sc, values)
+            else:
+                for target in set_codes_upper:
+                    add_to_set(target, values)
+        else:
+            # 兼容旧逻辑：无法解析的 token 按原样字符串处理
+            if "_" in tok:
+                sc, num_tok = tok.split("_", 1)
+                values = {num_tok.lower()}
+                m = re.search(r"\d+", num_tok)
+                if m:
+                    values.add(int(m.group()))
+                add_to_set(sc, values)
+            else:
+                values = {tok.lower()}
+                m = re.search(r"\d+", tok)
+                if m:
+                    values.add(int(m.group()))
+                for target in set_codes_upper:
+                    add_to_set(target, values)
+
+    return extra_numbers
+
+
 class MTGCardProcessor:
     def __init__(self, set_code, rarities, watermark_path, output_dir, languages=None, excel_only=False, card_number_range=None, extra_numbers=None, mode="tianyin", split_batches=False, batch_size=35, process_all_numbers=False):
         """
@@ -3691,38 +3818,13 @@ class MTGCardProcessorGUI:
             messagebox.showerror("错误", "请填写完整的卡牌编号范围（起始和结束）")
             return
         
-        # 解析额外编号（支持精确格式 MH3_67 MH2_492，也支持纯编号 50 自动归到所有当前系列）
-        extra_numbers = {}  # {set_code_upper: {number, ...}}
+        # 解析额外编号（支持精确格式 MH3_67 MH2_492、纯编号 50、前缀编号 CMM5、
+        # 以及范围 CMM1~CMM60 = CMM1...CMM60 共 60 个）
         extra_raw = self.extra_numbers_var.get().strip()
-        if extra_raw:
-            tokens = re.split(r"[\s,;，；、]+", extra_raw)
-            for tok in tokens:
-                tok = tok.strip().upper()
-                if not tok:
-                    continue
-                if "_" in tok:
-                    # 精确格式：MH3_67 / MH2_492 / MH3_381Z
-                    parts = tok.split("_", 1)
-                    sc = parts[0]
-                    num_tok = parts[1]
-                    num_set = set()
-                    num_set.add(num_tok)
-                    num_part = MTGCardProcessor._parse_collector_number(num_tok)
-                    if num_part is not None:
-                        num_set.add(num_part)
-                    extra_numbers.setdefault(sc, set()).update(num_set)
-                else:
-                    # 纯编号（无下划线）：归到所有当前处理的系列
-                    num_set = set()
-                    num_set.add(tok)
-                    num_part = MTGCardProcessor._parse_collector_number(tok)
-                    if num_part is not None:
-                        num_set.add(num_part)
-                    for sc in set_codes:
-                        extra_numbers.setdefault(sc, set()).update(num_set)
-            if extra_numbers:
-                summary = ", ".join(f"{k}: {sorted(v, key=str)}" for k, v in sorted(extra_numbers.items()))
-                logger.info(f"额外指定编号: {summary}")
+        extra_numbers = parse_extra_numbers_input(extra_raw, set_codes)
+        if extra_numbers:
+            summary = ", ".join(f"{k}: {sorted(v, key=str)}" for k, v in sorted(extra_numbers.items()))
+            logger.info(f"额外指定编号: {summary}")
         
         logger.info("================")
         
