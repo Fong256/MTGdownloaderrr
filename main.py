@@ -1455,6 +1455,28 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "ECL":
+            # ECL 系列（洛温 暗影笼罩）
+            series_name = "洛温 暗影笼罩"
+            if 284 <= num <= 351:
+                return "异画", "异画", series_name
+            elif num == 352:
+                return "编号 异画", "编号异画", series_name
+            elif 353 <= num <= 381:
+                return "扩画", "扩画", series_name
+            elif 382 <= num <= 391:
+                return "和风 异画", "和风异画", series_name
+            elif 392 <= num <= 401:
+                return "和风 异画 破碎", "和风异画破碎", series_name
+            elif 402 <= num <= 406:
+                return "特卡", "特卡", series_name
+            elif num == 407:
+                return "肥包 赠卡", "肥包", series_name
+            elif num == 408:
+                return "盒闪 扩画", "扩画盒", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -2055,6 +2077,11 @@ class MTGCardProcessor:
             if num is not None and ((704 <= num <= 743) or (779 <= num <= 782) or (800 <= num <= 1056)):
                 return ["EN", "JA"]
             return ["EN", "JA", "SC"]
+        elif set_code_upper == "ECL":
+            # #402~408 只有英文；其余默认英文/日文
+            if num is not None and 402 <= num <= 408:
+                return ["EN"]
+            return ["EN", "JA"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -2237,6 +2264,11 @@ class MTGCardProcessor:
             # #452~621、#704~782、#800~1067 闪卡不区分美印日印；其余默认区分
             num = MTGCardProcessor._parse_collector_number(collector_number)
             if num is not None and ((452 <= num <= 621) or (704 <= num <= 782) or (800 <= num <= 1067)):
+                return False
+        if set_code_upper == "ECL" and is_foil and collector_number is not None:
+            # #353~408 闪卡不区分美印日印；其余默认区分
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if num is not None and 353 <= num <= 408:
                 return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
