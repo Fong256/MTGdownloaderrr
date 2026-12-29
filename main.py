@@ -1477,6 +1477,27 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "ECC":
+            # ECC 系列（洛温 暗影笼罩指挥官）
+            series_name = "洛温 暗影笼罩指挥官"
+            if 25 <= num <= 44:
+                return "扩画", "扩画", series_name
+            else:
+                return "", "", series_name
+
+        elif set_code_upper == "PECL":
+            # PECL 系列（洛温 暗影笼罩 推广卡）
+            series_name = "洛温 暗影笼罩"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('p'):
+                # 带标赠卡：平卡「标平」，闪卡「标」；仅有英文
+                if is_foil:
+                    return "带标 赠卡", "标", series_name
+                else:
+                    return "带标 赠卡", "标平", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -2082,6 +2103,12 @@ class MTGCardProcessor:
             if num is not None and 402 <= num <= 408:
                 return ["EN"]
             return ["EN", "JA"]
+        elif set_code_upper == "ECC":
+            # ECC 默认只有英文/日文
+            return ["EN", "JA"]
+        elif set_code_upper == "PECL":
+            # PECL 默认只有英文
+            return ["EN"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -2270,6 +2297,10 @@ class MTGCardProcessor:
             num = MTGCardProcessor._parse_collector_number(collector_number)
             if num is not None and 353 <= num <= 408:
                 return False
+        if set_code_upper == "ECC":
+            return False
+        if set_code_upper == "PECL":
+            return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
             num = MTGCardProcessor._parse_collector_number(collector_number)
