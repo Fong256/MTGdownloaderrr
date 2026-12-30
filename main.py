@@ -2167,7 +2167,7 @@ class MTGCardProcessor:
             return ["EN", "JA"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
-                return ["EN"]
+                return ["EN", "SC"]
             if cn_str.endswith('s'):
                 return ["EN", "SC"]
         elif set_code_upper == "PSTX":
@@ -2181,9 +2181,9 @@ class MTGCardProcessor:
             if cn_str.endswith('s'):
                 return ["EN", "SC"]
         elif set_code_upper == "PONE":
-            # p 结尾：仅有英文；s 结尾：英文+简中
+            # p 结尾、s 结尾：简中+英文
             if cn_str.endswith('p'):
-                return ["EN"]
+                return ["EN", "SC"]
             if cn_str.endswith('s'):
                 return ["EN", "SC"]
         elif set_code_upper == "STA" and num is not None and 64 <= num <= 126:
