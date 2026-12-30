@@ -1526,6 +1526,24 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "TMC":
+            # TMC 系列（忍者神龟指挥官）
+            series_name = "忍者神龟指挥官"
+            if 7 <= num <= 82:
+                # 仅闪牌有「潮涌」样式，平卡样式空
+                if is_foil:
+                    return "潮涌", "潮涌", series_name
+                else:
+                    return "", "", series_name
+            elif 83 <= num <= 97:
+                return "像素 异画", "像素异画", series_name
+            elif 98 <= num <= 130:
+                return "TEAM-UP", "", series_name
+            elif 131 <= num <= 136:
+                return "披萨 异画", "异画", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -2142,6 +2160,11 @@ class MTGCardProcessor:
             if num is not None and ((301 <= num <= 314) or num == 320):
                 return ["EN"]
             return ["EN", "JA"]
+        elif set_code_upper == "TMC":
+            # #98~136 只有英文；其余默认英文/日文
+            if num is not None and 98 <= num <= 136:
+                return ["EN"]
+            return ["EN", "JA"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -2335,6 +2358,8 @@ class MTGCardProcessor:
         if set_code_upper == "PECL":
             return False
         if set_code_upper == "TMT":
+            return False
+        if set_code_upper == "TMC":
             return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
