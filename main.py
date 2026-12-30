@@ -1498,6 +1498,34 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "TMT":
+            # TMT 系列（忍者神龟）
+            series_name = "忍者神龟"
+            if 191 <= num <= 195:
+                return "基本地 大画", "大画", series_name
+            elif 196 <= num <= 214:
+                return "场景 连画 异画", "场景异画", series_name
+            elif 215 <= num <= 222:
+                return "剪影 异画", "异画", series_name
+            elif 253 <= num <= 257:
+                return "披萨 基本地 大画", "大画", series_name
+            elif 258 <= num <= 280:
+                return "扩画", "扩画", series_name
+            elif 281 <= num <= 290:
+                return "和风 二次元 异画", "和风异画", series_name
+            elif 291 <= num <= 300:
+                return "和风 二次元 异画 破碎", "和风异画破碎", series_name
+            elif 301 <= num <= 304:
+                return "签名 异画", "签名异画", series_name
+            elif 305 <= num <= 309:
+                return "基本地 大画 潮涌", "大画潮涌", series_name
+            elif 310 <= num <= 314:
+                return "披萨 基本地 大画 潮涌", "大画潮涌", series_name
+            elif num == 320:
+                return "肥包", "肥包", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -2109,6 +2137,11 @@ class MTGCardProcessor:
         elif set_code_upper == "PECL":
             # PECL 默认只有英文
             return ["EN"]
+        elif set_code_upper == "TMT":
+            # #301~314、#320 只有英文；其余默认英文/日文
+            if num is not None and ((301 <= num <= 314) or num == 320):
+                return ["EN"]
+            return ["EN", "JA"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN"]
@@ -2300,6 +2333,8 @@ class MTGCardProcessor:
         if set_code_upper == "ECC":
             return False
         if set_code_upper == "PECL":
+            return False
+        if set_code_upper == "TMT":
             return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
