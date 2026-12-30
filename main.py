@@ -2129,8 +2129,8 @@ class MTGCardProcessor:
                 return ["EN"]
             return ["EN", "JA", "SC"]
         elif set_code_upper == "TDM":
-            # #409~419、#425~426 只有英文；其余默认英文/日文
-            if num is not None and (409 <= num <= 419 or num in (425, 426)):
+            # #419、#425~426 只有英文；其余默认英文/日文（含 #409~418）
+            if num is not None and (num == 419 or num in (425, 426)):
                 return ["EN"]
             return ["EN", "JA"]
         elif set_code_upper == "PTDM":
