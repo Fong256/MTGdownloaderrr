@@ -745,6 +745,12 @@ class MTGCardProcessor:
                     return "盒闪 老框", "老框", series_name
                 else:
                     return "", "", series_name
+            elif 497 <= num <= 521:
+                # 仅有闪牌
+                if is_foil:
+                    return "涟漪", "涟漪", series_name
+                else:
+                    return "", "", series_name
             else:
                 return "", "", series_name
 
@@ -2049,6 +2055,10 @@ class MTGCardProcessor:
                 return ["EN"]
             if cn_str.endswith('s'):
                 return ["EN", "SC"]
+        elif set_code_upper == "MH3":
+            # #497~521 涟漪：只有英文/日文；其余按默认规则
+            if num is not None and 497 <= num <= 521:
+                return ["EN", "JA"]
         elif set_code_upper == "PBIG":
             return ["EN"]
         elif set_code_upper == "MPS":
@@ -2897,6 +2907,7 @@ class MTGCardProcessor:
                 or (473 <= num <= 494)
                 or num == 495
                 or num == 496
+                or (497 <= num <= 521)
             ) if num is not None else False
             if foil_only:
                 if suffix == '_re':
