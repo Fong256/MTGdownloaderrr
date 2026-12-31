@@ -1550,6 +1550,26 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "CLB":
+            # CLB 系列（争战博德之门）
+            series_name = "争战博德之门"
+            if 352 <= num <= 374:
+                return "异画", "异画", series_name
+            elif 375 <= num <= 450:
+                return "羊皮纸 异画", "异画", series_name
+            elif 471 <= num <= 552:
+                return "蚀刻", "蚀刻", series_name
+            elif 553 <= num <= 645:
+                return "扩画", "扩画", series_name
+            elif 931 <= num <= 934:
+                return "厚卡 蚀刻", "厚卡蚀刻", series_name
+            elif num == 935:
+                return "肥包", "肥包", series_name
+            elif num == 936:
+                return "盒闪 扩画", "扩画", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -2175,6 +2195,13 @@ class MTGCardProcessor:
             if num is not None and 98 <= num <= 136:
                 return ["EN"]
             return ["EN", "JA"]
+        elif set_code_upper == "CLB":
+            # #553~645 只有英文/日文；#935 只有英文；其余默认简中/英文/日文
+            if num is not None and 553 <= num <= 645:
+                return ["EN", "JA"]
+            if num is not None and num == 935:
+                return ["EN"]
+            return ["EN", "JA", "SC"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN", "SC"]
@@ -2370,6 +2397,8 @@ class MTGCardProcessor:
         if set_code_upper == "TMT":
             return False
         if set_code_upper == "TMC":
+            return False
+        if set_code_upper == "CLB":
             return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
