@@ -1553,7 +1553,7 @@ class MTGCardProcessor:
         elif set_code_upper == "CLB":
             # CLB 系列（争战博德之门）
             series_name = "争战博德之门"
-            if 352 <= num <= 374:
+            if 362 <= num <= 374:
                 return "异画", "异画", series_name
             elif 375 <= num <= 450:
                 return "羊皮纸 异画", "异画", series_name
