@@ -1630,6 +1630,36 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "FIC":
+            # FIC 系列（最终幻想指挥官）
+            series_name = "最终幻想指挥官"
+            if (9 <= num <= 100) or (229 <= num <= 441) or (484 <= num <= 486):
+                # 仅闪牌有「潮涌」样式，平卡样式空
+                if is_foil:
+                    return "潮涌", "潮涌", series_name
+                else:
+                    return "", "", series_name
+            elif 101 <= num <= 193:
+                return "扩画", "扩画", series_name
+            elif 194 <= num <= 208:
+                return "异画", "异画", series_name
+            elif 209 <= num <= 216:
+                return "潮涌 异画", "潮涌异画", series_name
+            elif 220 <= num <= 227:
+                return "潮涌", "潮涌", series_name
+            elif num == 228:
+                return "盒闪 扩画", "扩画", series_name
+            elif 442 <= num <= 465:
+                return "场景 连画", "场景", series_name
+            elif 466 <= num <= 477:
+                return "异画 陆行鸟 肥包", "肥包异画", series_name
+            elif 478 <= num <= 482:
+                return "大画 陆行鸟 肥包", "肥包大画", series_name
+            elif num == 483:
+                return "异画 陆行鸟 肥包", "肥包异画", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -2277,6 +2307,9 @@ class MTGCardProcessor:
             if num is not None and 421 <= num <= 518 and is_foil:
                 return ["EN"]
             return ["EN", "JA"]
+        elif set_code_upper == "FIC":
+            # FIC 默认只有英文/日文
+            return ["EN", "JA"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN", "SC"]
@@ -2487,6 +2520,8 @@ class MTGCardProcessor:
                 (421 <= num <= 550) or (564 <= num <= 576) or (578 <= num <= 585) or num == 232
             ):
                 return False
+        if set_code_upper == "FIC":
+            return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
             num = MTGCardProcessor._parse_collector_number(collector_number)
