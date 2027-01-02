@@ -1625,8 +1625,6 @@ class MTGCardProcessor:
                 return "大画 潮涌 基本地", "大画潮涌", series_name
             elif 578 <= num <= 585:
                 return "潮涌", "潮涌", series_name
-            elif num == 232:
-                return "肥包", "肥包", series_name
             else:
                 return "", "", series_name
 
@@ -1657,6 +1655,14 @@ class MTGCardProcessor:
                 return "大画 陆行鸟 肥包", "肥包大画", series_name
             elif num == 483:
                 return "异画 陆行鸟 肥包", "肥包异画", series_name
+            else:
+                return "", "", series_name
+
+        elif set_code_upper == "FCA":
+            # FCA 系列（最终幻想）
+            series_name = "最终幻想"
+            if 1 <= num <= 64:
+                return "异画", "", series_name
             else:
                 return "", "", series_name
 
@@ -2310,6 +2316,9 @@ class MTGCardProcessor:
         elif set_code_upper == "FIC":
             # FIC 默认只有英文/日文
             return ["EN", "JA"]
+        elif set_code_upper == "FCA":
+            # FCA 默认只有英文/日文
+            return ["EN", "JA"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN", "SC"]
@@ -2517,10 +2526,12 @@ class MTGCardProcessor:
             if cn_str in ("551", "551a", "551b", "551c", "551d", "551f"):
                 return False
             if num is not None and (
-                (421 <= num <= 550) or (564 <= num <= 576) or (578 <= num <= 585) or num == 232
+                (421 <= num <= 550) or (564 <= num <= 576) or (578 <= num <= 585)
             ):
                 return False
         if set_code_upper == "FIC":
+            return False
+        if set_code_upper == "FCA":
             return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
