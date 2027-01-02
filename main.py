@@ -1589,6 +1589,47 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "FIN":
+            # FIN 系列（最终幻想）
+            series_name = "最终幻想"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            # 551 及带字母后缀的特别版本（按完整编号精确匹配，551e 不在规则内 → 空样式）
+            fin_551_styles = {
+                "551": ("黑色", "黑色异画"),
+                "551a": ("黄色", "黄色异画"),
+                "551b": ("粉色", "粉色异画"),
+                "551c": ("蓝色", "蓝色异画"),
+                "551d": ("绿色", "绿色异画"),
+                "551f": ("金色 编号", "金色编号"),
+            }
+            if cn_str in fin_551_styles:
+                style_name, style_type = fin_551_styles[cn_str]
+                return style_name, style_type, series_name
+            if 294 <= num <= 309:
+                return "大画 基本地", "大画", series_name
+            elif 310 <= num <= 314:
+                return "异画", "异画", series_name
+            elif 315 <= num <= 373 or num in (406, 577):
+                return "异画", "异画", series_name
+            elif 374 <= num <= 405:
+                return "角色 异画", "异画", series_name
+            elif 421 <= num <= 518:
+                return "扩画", "扩画", series_name
+            elif 519 <= num <= 550:
+                return "潮涌 异画", "潮涌 异画", series_name
+            elif 552 <= num <= 563:
+                return "新手包", "", series_name
+            elif 564 <= num <= 571:
+                return "异画 陆行鸟 肥包", "肥包异画", series_name
+            elif 572 <= num <= 576:
+                return "大画 潮涌 基本地", "大画潮涌", series_name
+            elif 578 <= num <= 585:
+                return "潮涌", "潮涌", series_name
+            elif num == 232:
+                return "肥包", "肥包", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -2224,6 +2265,18 @@ class MTGCardProcessor:
         elif set_code_upper == "PCLB":
             # PCLB 默认只有简中+英文
             return ["EN", "SC"]
+        elif set_code_upper == "FIN":
+            # #551 只有日文；#551a~551d/#551f、#564~571 只有英文；
+            # #421~518 仅闪牌只有英文（平卡英文/日文）；其余默认英文/日文
+            if cn_str in ("551a", "551b", "551c", "551d", "551f"):
+                return ["EN"]
+            if cn_str == "551":
+                return ["JA"]
+            if num is not None and 564 <= num <= 571:
+                return ["EN"]
+            if num is not None and 421 <= num <= 518 and is_foil:
+                return ["EN"]
+            return ["EN", "JA"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN", "SC"]
@@ -2424,6 +2477,16 @@ class MTGCardProcessor:
             return False
         if set_code_upper == "PCLB":
             return False
+        if set_code_upper == "FIN" and is_foil and collector_number is not None:
+            # #421~550、#551 系列、#564~576、#578~585、#232 闪卡不区分美印日印
+            cn_str = str(collector_number).lower()
+            num = MTGCardProcessor._parse_collector_number(collector_number)
+            if cn_str in ("551", "551a", "551b", "551c", "551d", "551f"):
+                return False
+            if num is not None and (
+                (421 <= num <= 550) or (564 <= num <= 576) or (578 <= num <= 585) or num == 232
+            ):
+                return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
             num = MTGCardProcessor._parse_collector_number(collector_number)
