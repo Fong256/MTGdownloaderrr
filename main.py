@@ -1616,7 +1616,7 @@ class MTGCardProcessor:
             elif 421 <= num <= 518:
                 return "扩画", "扩画", series_name
             elif 519 <= num <= 550:
-                return "潮涌 异画", "潮涌 异画", series_name
+                return "潮涌 异画", "潮涌异画", series_name
             elif 552 <= num <= 563:
                 return "新手包", "", series_name
             elif 564 <= num <= 571:
