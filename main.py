@@ -1666,6 +1666,19 @@ class MTGCardProcessor:
             else:
                 return "", "", series_name
 
+        elif set_code_upper == "PFIN":
+            # PFIN 系列（最终幻想 推广卡）
+            series_name = "最终幻想"
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('s'):
+                # 现开纪念：仅有闪牌（在 process_card 中强制过滤）
+                if is_foil:
+                    return "现开 纪念", "纪念", series_name
+                else:
+                    return "", "", series_name
+            else:
+                return "", "", series_name
+
         else:
             return "", "", ""
     
@@ -2319,6 +2332,9 @@ class MTGCardProcessor:
         elif set_code_upper == "FCA":
             # FCA 默认只有英文/日文
             return ["EN", "JA"]
+        elif set_code_upper == "PFIN":
+            # PFIN 默认只有英文
+            return ["EN"]
         elif set_code_upper == "PLCI":
             if cn_str.endswith('p'):
                 return ["EN", "SC"]
@@ -2532,6 +2548,8 @@ class MTGCardProcessor:
         if set_code_upper == "FIC":
             return False
         if set_code_upper == "FCA":
+            return False
+        if set_code_upper == "PFIN":
             return False
         if set_code_upper == "ONE" and is_foil and collector_number is not None:
             # #277~284 / #345~369 / #375~403 / #409~413 / #417~479 闪卡不区分美印日印
@@ -3325,6 +3343,17 @@ class MTGCardProcessor:
                     suffix = '_Fonly'
                 elif suffix == '_NFonly':
                     logger.warning(f"PCLB {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
+                    return False
+
+        # PFIN 特殊规则：s 结尾（现开纪念）仅有闪牌
+        if set_code.upper() == "PFIN":
+            cn_str = str(collector_number).lower() if collector_number is not None else ""
+            if cn_str.endswith('s'):
+                if suffix == '_re':
+                    logger.info(f"PFIN {collector_number} 号卡仅保留闪卡，由 _re 转换为 _Fonly 处理")
+                    suffix = '_Fonly'
+                elif suffix == '_NFonly':
+                    logger.warning(f"PFIN {collector_number} 号卡仅闪卡，但当前卡牌只有平卡版本，跳过处理")
                     return False
 
         # BRO 特殊规则：#378 / #379 仅有闪牌
